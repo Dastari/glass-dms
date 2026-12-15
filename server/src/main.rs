@@ -429,19 +429,33 @@ async fn route(app: Arc<App>, ip: IpAddr, op: String, args: Map, req: Request) -
         })
         .await?;
     }
-    if op == "preferences" && engine::enabled() {
+    if matches!(op.as_str(), "preferences" | "admin")
+        && engine::enabled()
+        && field(&body, "action") == "password"
+    {
         if method != Method::POST || h("x-glass-identity") != Some(&user.identity) {
             return Ok(error(403, "Missing mailbox identity."));
         }
-        if field(&body, "action") == "password" {
-            let credentials = json!({"email":session.primary.email,"password":field(&body,"currentPassword"),"protocol":"imap"});
-            if let Err(response) = authenticate(&app, ip, &credentials, true, None).await? {
-                return Ok(if response.status() == StatusCode::UNAUTHORIZED {
-                    error(403, "Check your current password.")
-                } else {
-                    response
-                });
-            }
+        if op == "admin"
+            && (!admin::allowed(&session.primary)
+                || !admin::allowed(&user)
+                || field(&body, "id") == session.primary.email
+                || field(&body, "id") == user.email)
+        {
+            return Ok(error(403, "Use Settings to change your own password."));
+        }
+        let credentials = json!({"email":session.primary.email,"password":field(&body,"currentPassword"),"protocol":"imap"});
+        if let Err(response) = authenticate(&app, ip, &credentials, true, None).await? {
+            return Ok(if response.status() == StatusCode::UNAUTHORIZED {
+                error(403, "Check your current password.")
+            } else {
+                response
+            });
+        }
+    }
+    if op == "preferences" && engine::enabled() {
+        if method != Method::POST || h("x-glass-identity") != Some(&user.identity) {
+            return Ok(error(403, "Missing mailbox identity."));
         }
         return tokio::task::spawn_blocking(move || {
             preferences::handle(&app, &session.primary, &body)

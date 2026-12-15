@@ -742,6 +742,28 @@ try {
     .getByText(person, { exact: true })
     .first()
     .click({ button: "right" });
+  await item("Reset password").click();
+  const reset = page.getByRole("dialog", { name: "Reset password" });
+  const fields = reset.locator("input");
+  await fields.nth(0).fill("acting-password");
+  await fields.nth(1).fill("new-password-123");
+  await fields.nth(2).fill("new-password-124");
+  const submit = reset.getByRole("button", { name: "Reset password" });
+  await submit.click();
+  await reset.getByText(/don’t match/).waitFor();
+  await fields.nth(2).fill("new-password-123");
+  await submit.click();
+  await reset.waitFor({ state: "detached" });
+  assert.deepEqual(operations.pop(), {
+    action: "password",
+    id: person,
+    currentPassword: "acting-password",
+    password: "new-password-123",
+  });
+  await page
+    .getByText(person, { exact: true })
+    .first()
+    .click({ button: "right" });
   await item("Disable").click();
   await dialog.getByRole("button", { name: "Disable" }).click();
   await dialog.waitFor({ state: "detached" });

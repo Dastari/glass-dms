@@ -102,6 +102,25 @@ def main():
     assert account()["quota"] == 12345678
     admin("account-role", id=aid, admin=True)
     assert account()["role"] == "Admin"
+    acting_password = json.loads(check_local.ADMIN.read_text())["secret"]
+    for target, supplied in [
+        (aid, "wrong-password"),
+        (session["email"], acting_password),
+    ]:
+        try:
+            admin("password", id=target, password=pwd, currentPassword=supplied)
+            raise AssertionError("Unsafe password reset succeeded")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 403
+    pwd = secrets.token_urlsafe(22)
+    admin("password", id=aid, password=pwd, currentPassword=acting_password)
+    assert account()["role"] == "Admin"
+    actor_cookie = check_local.cookie
+    check_local.cookie = ""
+    request("login", {"email": addr, "password": pwd})
+    target_cookie = check_local.cookie
+    check_local.cookie = actor_cookie
+    print("Administrator reset, reauthentication and sign-in passed")
     admin("account-role", id=aid, admin=False)
     assert account()["role"] == "User"
     print("Administrator grant and revocation passed")
@@ -118,7 +137,15 @@ def main():
     assert not account()["aliases"]
     print("aliases passed")
     pwd = secrets.token_urlsafe(22)
-    admin("password", id=aid, password=pwd)
+    admin("password", id=aid, password=pwd, currentPassword=acting_password)
+    check_local.cookie = target_cookie
+    try:
+        request("session")
+        raise AssertionError("Session survived administrator reset")
+    except urllib.error.HTTPError as exc:
+        assert exc.code == 401
+    finally:
+        check_local.cookie = actor_cookie
     msg = EmailMessage(policy=SMTP)
     msg["From"] = "test@glass.test"
     msg["To"] = addr

@@ -34,7 +34,7 @@ import { Notice } from "glass-ux/notice";
 import { Spinner } from "glass-ux/spinner";
 import { AlertDialog, confirm } from "glass-ux/alert-dialog";
 import { defineActions } from "glass-ux/actions";
-import { IconPower, IconTrash, IconActivity } from "glass-ux/icons";
+import { IconPower, IconTrash, IconActivity, IconKey } from "glass-ux/icons";
 import { toast } from "glass-ux/toast";
 import {
   Globe,
@@ -250,7 +250,6 @@ function LoginEditor({
   const [address, setAddress] = useState(""),
     [description, setDescription] = useState(""),
     [password, setPassword] = useState(""),
-    [reset, setReset] = useState(false),
     [grants, setGrants] = useState(user?.domains ?? []);
   const affected = user
     ? state.accounts.filter(
@@ -264,9 +263,7 @@ function LoginEditor({
     <Editor
       title={user?.address ?? "New sign-in"}
       close={close}
-      submit={
-        !user ? "Create sign-in" : reset ? "Reset password" : "Save access"
-      }
+      submit={!user ? "Create sign-in" : "Save access"}
       save={async () => {
         if (!user) {
           await request("login-add", {
@@ -275,19 +272,11 @@ function LoginEditor({
             password,
             domains: grants,
           });
-        } else if (reset) {
-          await request("password", { id: user.id, password });
         } else {
           await request("user-domains", { id: user.id, domains: grants });
         }
         await update();
-        toast.success(
-          !user
-            ? "Sign-in created"
-            : reset
-              ? "Password reset"
-              : "Domain access updated",
-        );
+        toast.success(!user ? "Sign-in created" : "Domain access updated");
       }}
     >
       {!user ? (
@@ -305,21 +294,8 @@ function LoginEditor({
             />
           </Field>
         </>
-      ) : (
-        user.role !== "Admin" && (
-          <Field label="Manage">
-            <Select
-              value={reset ? "password" : "domains"}
-              options={[
-                { label: "Hosted domains", value: "domains" },
-                { label: "Reset password", value: "password" },
-              ]}
-              onValueChange={(v) => setReset(v === "password")}
-            />
-          </Field>
-        )
-      )}
-      {(!user || reset) && (
+      ) : null}
+      {!user && (
         <Field
           label="Glass Mail password"
           hint="Use at least 12 characters. Keep this separate from the external mailbox password."
@@ -332,61 +308,49 @@ function LoginEditor({
           />
         </Field>
       )}
-      {reset ? (
-        <Notice tone="warning">
-          Resetting the password signs this user out of all Glass Mail sessions.
-        </Notice>
-      ) : (
-        <>
-          <Notice>
-            Choose where this user can create hosted mailboxes. Removing access
-            stops sending and receiving on that domain. Existing messages remain
-            available.
-          </Notice>
-          {state.domains.map(({ name, enabled }) => {
-            const primary =
-              user?.role === "Admin" && user.address.endsWith("@" + name);
-            const checked = grants.includes(name);
-            return (
-              <SettingRow
-                key={name}
-                label={name}
-                description={
-                  primary
-                    ? "Required for this administrator"
-                    : !enabled
-                      ? "Disabled on the server"
-                      : undefined
+      <Notice>
+        Choose where this user can create hosted mailboxes. Removing access
+        stops sending and receiving on that domain. Existing messages remain
+        available.
+      </Notice>
+      {state.domains.map(({ name, enabled }) => {
+        const primary =
+          user?.role === "Admin" && user.address.endsWith("@" + name);
+        const checked = grants.includes(name);
+        return (
+          <SettingRow
+            key={name}
+            label={name}
+            description={
+              primary
+                ? "Required for this administrator"
+                : !enabled
+                  ? "Disabled on the server"
+                  : undefined
+            }
+            control={
+              <Switch
+                aria-label={name}
+                checked={checked}
+                disabled={
+                  primary || (!enabled && !user?.domains.includes(name))
                 }
-                control={
-                  <Switch
-                    aria-label={name}
-                    checked={checked}
-                    disabled={
-                      primary || (!enabled && !user?.domains.includes(name))
-                    }
-                    onCheckedChange={(value) =>
-                      setGrants((prev) =>
-                        value
-                          ? [...prev, name]
-                          : prev.filter((d) => d !== name),
-                      )
-                    }
-                  />
+                onCheckedChange={(value) =>
+                  setGrants((prev) =>
+                    value ? [...prev, name] : prev.filter((d) => d !== name),
+                  )
                 }
               />
-            );
-          })}
-          {!state.domains.length && (
-            <Notice>No hosted domains configured.</Notice>
-          )}
-          {affected.length > 0 && (
-            <Notice tone="warning">
-              These mailboxes will stop sending and receiving mail when you save
-              — {affected.map((a) => a.address).join(", ")}.
-            </Notice>
-          )}
-        </>
+            }
+          />
+        );
+      })}
+      {!state.domains.length && <Notice>No hosted domains configured.</Notice>}
+      {affected.length > 0 && (
+        <Notice tone="warning">
+          These mailboxes will stop sending and receiving mail when you save —{" "}
+          {affected.map((a) => a.address).join(", ")}.
+        </Notice>
       )}
     </Editor>
   );
@@ -427,27 +391,11 @@ function MailboxEditor({
       submit={
         !account
           ? "Create mailbox"
-          : mode === "password"
-            ? "Reset password"
-            : mode === "alias"
-              ? "Add alias"
-              : "Save changes"
+          : mode === "alias"
+            ? "Add alias"
+            : "Save changes"
       }
       save={async () => {
-        if (mode === "password") {
-          if (
-            !(await confirm({
-              title: "Replace all mailbox credentials?",
-              description:
-                "Existing passwords, app passwords and other sign-in credentials for this mailbox will stop working.",
-              tone: "danger",
-              confirmLabel: "Replace credentials",
-            }))
-          )
-            throw Error("Password unchanged.");
-          await change("password", { password });
-          return;
-        }
         if (mode === "redirect") {
           if (
             !(await confirm({
@@ -514,7 +462,6 @@ function MailboxEditor({
                 { label: "Storage and description", value: "details" },
                 { label: "Aliases", value: "alias" },
                 { label: "Local redirect", value: "redirect" },
-                { label: "Reset password", value: "password" },
               ]}
             />
           </Field>
@@ -540,7 +487,7 @@ function MailboxEditor({
           </Field>
         </>
       )}
-      {(!account || mode === "password") && (
+      {!account && (
         <Field label="New password" hint="At least 12 characters.">
           <PasswordInput
             required
@@ -1647,6 +1594,7 @@ function accountActions<T extends Account | Login>(
   session: Session,
   accounts: Account[],
   choose: (change: AccountChange) => void,
+  reset: (row: Account | Login) => void,
 ) {
   const protectedReason = ([row]: readonly T[]) => {
     if (row.address === session.email || row.address === session.primaryEmail)
@@ -1654,6 +1602,18 @@ function accountActions<T extends Account | Login>(
     if (row.role === "Admin") return "Revoke administrator access first.";
   };
   return defineActions<T>(kind, [
+    {
+      id: "password",
+      label: "Reset password",
+      icon: IconKey,
+      group: "manage",
+      disabledReason: ([row]) =>
+        row.address === session.email || row.address === session.primaryEmail
+          ? "Change your own password in Settings → Password."
+          : undefined,
+      run: ([row]) => reset(row),
+    },
+
     {
       id: "state",
       icon: IconPower,
@@ -1677,6 +1637,68 @@ function accountActions<T extends Account | Login>(
       run: ([row]) => choose({ row, action: "delete" }),
     },
   ]);
+}
+
+function ResetPassword({
+  row,
+  close,
+}: {
+  row: Account | Login;
+  close: () => void;
+}) {
+  const [current, setCurrent] = useState(""),
+    [password, setPassword] = useState(""),
+    [repeat, setRepeat] = useState("");
+  return (
+    <Editor
+      title="Reset password"
+      close={close}
+      submit="Reset password"
+      save={async () => {
+        if (!current) throw Error("Enter your administrator password.");
+        if ([...password].length < 12)
+          throw Error("Use at least 12 characters.");
+        if (password !== repeat) throw Error("The new passwords don’t match.");
+        await request("password", {
+          id: row.id,
+          password,
+          currentPassword: current,
+        });
+        toast.success("Password reset for " + row.address);
+      }}
+    >
+      <Notice tone="warning">
+        This signs <strong>{row.address}</strong> out of Glass Mail. They may
+        need to reconnect linked mailboxes. Existing messages and access
+        permissions are preserved.
+      </Notice>
+      <Field label="Your administrator password">
+        <PasswordInput
+          required
+          purpose="current"
+          value={current}
+          onValueChange={setCurrent}
+        />
+      </Field>
+      <Field label="New password" hint="At least 12 characters.">
+        <PasswordInput
+          required
+          minLength={12}
+          purpose="new"
+          value={password}
+          onValueChange={setPassword}
+        />
+      </Field>
+      <Field label="Confirm new password">
+        <PasswordInput
+          required
+          purpose="new"
+          value={repeat}
+          onValueChange={setRepeat}
+        />
+      </Field>
+    </Editor>
+  );
 }
 
 function ChangeAccount({
@@ -1778,6 +1800,7 @@ export default function Admin({
   const section =
     chosen || (state?.setupComplete === false ? "setup" : "domains");
   const [change, setChange] = useState<AccountChange>();
+  const [reset, setReset] = useState<Account | Login>();
   const actions = useMemo(
     () =>
       state
@@ -1787,12 +1810,14 @@ export default function Admin({
               session,
               state.accounts,
               setChange,
+              setReset,
             ),
             mail: accountActions<Account>(
               "mailbox",
               session,
               state.accounts,
               setChange,
+              setReset,
             ),
           }
         : undefined,
@@ -2412,6 +2437,7 @@ export default function Admin({
           sections={sections}
         />
       </main>
+      {reset && <ResetPassword row={reset} close={() => setReset(undefined)} />}
       {change && (
         <ChangeAccount
           change={change}

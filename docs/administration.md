@@ -10,6 +10,14 @@ The native deployment runs a single Rust process serving the Glass Mail web clie
 4. Add users and aliases, then test delivery on the isolated instance before changing public routing. A hosted domain is considered local even when its public MX still points elsewhere. Messages to missing local recipients may be rejected.
 5. **Back to Mail** returns to the mailbox. User preferences and linked IMAP or POP accounts remain under personal Settings.
 
+## Reset a password
+
+Open **Users and mailboxes** or **Sign-in access**. Right-click the account or open its three-dot menu and select **Reset password**. Check the address, enter your own administrator password, then type the new password twice. Use at least 12 characters. This also works for another administrator without revoking their role. The protected badge still prevents disabling or deleting an administrator.
+
+The reset signs the target out of Glass Mail and preserves their messages, permissions and administrator role. Update saved credentials in their mail clients. Linked accounts may need to be reconnected because an administrator cannot rewrap credentials using the previous password. A Glass Mail reset leaves external provider passwords unchanged.
+
+To change your own password, open **Settings → Password**. This verifies your current password and rewraps linked credentials. If you have forgotten it, another administrator can reset it for you. Changing the bootstrap password file after installation does not reset an existing account.
+
 ## Addresses and routing
 
 | Need | Where to configure it | Result |

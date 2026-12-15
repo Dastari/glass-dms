@@ -529,7 +529,8 @@ pub fn apply(app: &App, u: &User, d: &Value, files: Vec<Upload>) -> Result<Value
             );
         }
         "password" => {
-            ensure!(!roles.contains(id), "protected account");
+            // The HTTP handler reauthenticates the acting administrator.
+            ensure!(id != u.email, "protected account");
             let hash = engine::hash(password(d)?)?;
             if db.execute(
                 "UPDATE login_users SET hash=? WHERE email=?",
