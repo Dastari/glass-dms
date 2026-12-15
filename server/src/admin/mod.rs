@@ -1,6 +1,8 @@
 mod native;
+mod routes;
 use super::*;
 use reqwest::blocking::Client;
+pub(crate) use routes::mail_routes;
 mod cloudflare;
 mod delivery;
 mod domains;

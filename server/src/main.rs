@@ -413,7 +413,7 @@ async fn route(app: Arc<App>, ip: IpAddr, op: String, args: Map, req: Request) -
             if field(&body, "action") == "profile" {
                 return Ok(Json(mailbox_settings::settings(&target)?).into_response());
             }
-            mailbox_settings::handle(&target, &body, files)
+            mailbox_settings::handle(&target, &session.primary.email, &body, files)
         })
         .await?;
     }
@@ -571,6 +571,10 @@ async fn handler(
 async fn main() -> Result<()> {
     std::fs::create_dir_all(std::path::Path::new(&path()).parent().unwrap())?;
     match env::args().nth(1).as_deref() {
+        Some("--check-recipient") => {
+            let address = env::args().nth(2).context("recipient address required")?;
+            return engine::check_recipient(&address);
+        }
         Some("--acme-export") => return config::acme_bridge(false),
         Some("--acme-import-godaddy") => return config::acme_bridge(true),
         _ => {}

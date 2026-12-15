@@ -46,6 +46,8 @@ try {
   );
   const initialLogo = await icon.getAttribute("href");
   await button("Dark").click();
+  const darkMail = page.getByRole("switch", { name: "Dark mode for email" });
+  if (await darkMail.isChecked()) await darkMail.click();
   await button("Glass").first().click();
   const emerald = button("Emerald");
   if (await emerald.isVisible()) await emerald.click();
@@ -70,6 +72,7 @@ try {
   const preferences = await synced.json();
   assert.equal(preferences.email, username);
   assert.equal(preferences.appearance.mode, "dark");
+  assert.equal(preferences.appearance.darkMail, false);
   assert.equal(preferences.appearance.palette, "emerald");
   assert.equal("backgroundImage" in preferences.appearance, false);
 

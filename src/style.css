@@ -130,11 +130,12 @@ p {
   font-size: 13px;
   margin: 5px 0 10px;
 }
-.notice {
-  position: fixed;
-  bottom: 20px;
-  left: 50%;
-  transform: translateX(-50%);
+/* HTML mail can be bright white even with a dark application theme. */
+.fa-toast[data-tone="danger"] {
+  background-color: var(--canvas);
+}
+.fa-toast[data-tone="danger"] .fa-toast-description {
+  color: var(--fg);
 }
 
 .login-card form {
@@ -581,6 +582,11 @@ body,
   flex-direction: column;
   align-items: end;
 }
+.reader-options {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
 .sender-time button {
   color: var(--mail-blue);
   font-size: 0.94rem;
@@ -608,9 +614,6 @@ body,
 }
 .checks button {
   margin-right: 0.4rem;
-}
-.notice {
-  z-index: 5;
 }
 @media (max-width: 900px) {
   .workspace {

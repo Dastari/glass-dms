@@ -1,3 +1,4 @@
+import { NotificationSetting } from "./Notifications";
 import { Select } from "glass-ux/select";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { SettingRow } from "glass-ux/setting-row";
@@ -32,7 +33,7 @@ import { Mailboxes, ConnectionDetails } from "./Mailboxes";
 import { MailboxSettings } from "./MailboxSettings";
 import { Sources } from "./Sources";
 import { api, type Session } from "./api";
-import { useAppearanceSync } from "./accountAppearance";
+import { useAppearanceSync, useDarkMail } from "./accountAppearance";
 
 function SendDelay({ session }: { session: Session }) {
   const client = useQueryClient();
@@ -178,6 +179,7 @@ export default function PersonalSettings({
     page === "mailbox" ? "profile" : page,
   );
   const flush = useAppearanceSync(session.native);
+  const [darkMail, setDarkMail] = useDarkMail();
   const primary = session.primaryEmail;
   const account = page !== "mailbox";
   const done = async () => {
@@ -221,6 +223,7 @@ export default function PersonalSettings({
               />
               {session.native && (
                 <>
+                  <NotificationSetting session={session} />
                   <SendDelay session={session} />
                   <ReactionSetting session={session} />
                 </>
@@ -255,18 +258,31 @@ export default function PersonalSettings({
           icon: <Palette />,
           layout: "wide",
           content: (
-            <AppearanceSettings
-              sections={[
-                "style",
-                "theme",
-                "colours",
-                "background",
-                "display",
-                "size",
-                "shape",
-                "fonts",
-              ]}
-            />
+            <>
+              <SettingRow
+                label="Dark mode for email"
+                description="Adapt HTML messages to your dark theme while reading. This won’t change the content you send."
+                control={
+                  <Switch
+                    aria-label="Dark mode for email"
+                    checked={darkMail}
+                    onCheckedChange={setDarkMail}
+                  />
+                }
+              />
+              <AppearanceSettings
+                sections={[
+                  "style",
+                  "theme",
+                  "colours",
+                  "background",
+                  "display",
+                  "size",
+                  "shape",
+                  "fonts",
+                ]}
+              />
+            </>
           ),
         },
         ...(session.native

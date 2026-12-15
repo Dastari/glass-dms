@@ -468,23 +468,7 @@ pub fn apply(app: &App, u: &User, d: &Value, files: Vec<Upload>) -> Result<Value
                 .get("address")
                 .and_then(Value::as_str)
                 .context("invalid address")?;
-            if target.is_empty() {
-                db.execute("DELETE FROM local_redirects WHERE source=?", [id])?;
-            } else {
-                ensure!(
-                    id != target
-                        && ownership::allowed(&db, id)?
-                        && ownership::allowed(&db, target)?
-                        && !db
-                            .prepare("SELECT 1 FROM local_redirects WHERE source=?1 OR target=?2")?
-                            .exists(params![target, id])?,
-                    "invalid redirect"
-                );
-                db.execute(
-                    "INSERT OR REPLACE INTO local_redirects VALUES(?,?)",
-                    params![id, target],
-                )?;
-            }
+            routes::redirect(&db, id, target)?;
         }
         "alias-add" => {
             if id != u.email {

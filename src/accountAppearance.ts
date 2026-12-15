@@ -4,7 +4,7 @@ import {
   useAppearance,
   type Appearance,
 } from "glass-ux/appearance";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { toast } from "glass-ux/toast";
 import { api, type Session } from "./api";
 
@@ -18,6 +18,29 @@ const loginKey = "glass-mail.appearance.v1";
 configureAppearance({ storageKey: loginKey, defaults });
 
 let owner: string | undefined;
+const readerChange = "glass-mail-reader-change";
+function subscribeReader(notify: () => void) {
+  window.addEventListener(readerChange, notify);
+  window.addEventListener("storage", notify);
+  return () => {
+    window.removeEventListener(readerChange, notify);
+    window.removeEventListener("storage", notify);
+  };
+}
+export function useDarkMail() {
+  const key = loginKey + "." + owner + ".darkMail";
+  const enabled = useSyncExternalStore(
+    subscribeReader,
+    () => localStorage.getItem(key) !== "false",
+  );
+  return [
+    enabled,
+    (next: boolean) => {
+      localStorage.setItem(key, String(next));
+      window.dispatchEvent(new Event(readerChange));
+    },
+  ] as const;
+}
 export async function loadSession() {
   const session = await api<Session>("session");
   const primary = session.primaryEmail;
@@ -28,10 +51,14 @@ export async function loadSession() {
   try {
     if (!session.native) return session;
     const { appearance, email } = await api<{
-      appearance: Appearance | null;
+      appearance: (Appearance & { darkMail?: boolean }) | null;
       email: string;
     }>("preferences", { action: "get" });
     if (email !== primary || !appearance) return session;
+    localStorage.setItem(
+      storageKey + ".darkMail",
+      String(appearance.darkMail !== false),
+    );
     const local = normalizeAppearance(
       JSON.parse(localStorage.getItem(storageKey) ?? "null"),
     );
@@ -62,7 +89,8 @@ function sharedAppearance({ backgroundImage: _, ...shared }: Appearance) {
 
 export function useAppearanceSync(native: boolean) {
   const { appearance } = useAppearance();
-  const value = JSON.stringify(sharedAppearance(appearance));
+  const [darkMail] = useDarkMail();
+  const value = JSON.stringify({ ...sharedAppearance(appearance), darkMail });
   const saved = useRef(value);
   const pending = useRef<Promise<void> | null>(null);
   const flush = useCallback(async () => {

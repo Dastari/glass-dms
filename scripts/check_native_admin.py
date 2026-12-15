@@ -139,6 +139,41 @@ def check_mailbox_ownership(smtp_port):
     assert any(f["name"] == "Archive" for f in mailbox("folders", second))
     # A settings dialog for a linked mailbox must never alter the active one.
     target_settings = {"mailboxEmail": second, "mailboxProtocol": "imap"}
+
+    def route(action="routing", address="", target=second):
+        return request(
+            "mailbox-settings",
+            {
+                "action": action,
+                "address": address,
+                "mailboxEmail": target,
+                "mailboxProtocol": "imap",
+            },
+        )
+
+    alias = "orders@" + second.split("@")[1]
+    assert first in route()["targets"]
+    assert alias in route("alias-add", alias)["aliases"]
+    assert route("forward", first)["forward"] == first
+    for action, address, target, status in [
+        ("forward", second, first, 400),
+        ("forward", "outside@example.org", second, 403),
+        ("alias-add", "orders@glass.test", second, 400),
+        ("alias-add", first, second, 409),
+        ("alias-remove", alias, first, 404),
+    ]:
+        denied(
+            status,
+            "mailbox-settings",
+            {
+                "action": action,
+                "address": address,
+                "mailboxEmail": target,
+                "mailboxProtocol": "imap",
+            },
+        )
+    assert route("forward")["forward"] is None
+    assert not route("alias-remove", alias)["aliases"]
     # Use the non-admin session to upload a 16px PNG for the inactive mailbox.
     boundary = uuid4().hex
     logo = dict(domain="sender.example", **target_settings)

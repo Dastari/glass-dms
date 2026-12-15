@@ -75,6 +75,39 @@ const summary = {
   overrides: [],
 };
 const operations = [];
+let unavailable = false;
+let inbox = [];
+const routes = {
+  domains: ["example.test"],
+  aliases: [],
+  targets: ["other@example.test"],
+  forward: null,
+  managed: false,
+};
+await page.addInitScript(() => {
+  window.alerts = [];
+  Object.defineProperty(window, "Notification", {
+    value: class {
+      static permission = "granted";
+      static async requestPermission() {
+        return "granted";
+      }
+      constructor(title, options) {
+        window.alerts.push({ title, ...options });
+      }
+    },
+  });
+  Object.defineProperty(navigator, "serviceWorker", {
+    value: {
+      addEventListener() {},
+      removeEventListener() {},
+      register: async () => {
+        throw Error("offline");
+      },
+      getRegistration: async () => undefined,
+    },
+  });
+});
 const rules = {
   imap: { moveBlocked: false, moveSpam: false, deleteBlocked: false },
   pop: { moveBlocked: true, moveSpam: false, deleteBlocked: false },
@@ -173,6 +206,15 @@ await page.route("**/*", async (route) => {
     case "/api/mailbox-settings": {
       const op = req.postDataJSON();
       assert.equal(op.mailboxEmail, address);
+      if (
+        op.action === "routing" ||
+        op.action === "alias-add" ||
+        op.action === "forward"
+      ) {
+        if (op.action === "alias-add") routes.aliases.push(op.address);
+        if (op.action === "forward") routes.forward = op.address || null;
+        return json(routes);
+      }
       if (op.action.startsWith("brand-")) {
         assert.equal(op.mailboxProtocol, "imap");
         if (op.action === "brand-list") return json(["example.test"]);
@@ -194,6 +236,8 @@ await page.route("**/*", async (route) => {
       return json({ url: urls[operation.provider] });
     }
     case "/api/graphql":
+      if (unavailable)
+        return route.fulfill({ status: 502, body: "Bad Gateway" });
       return json({
         data: {
           folders: [
@@ -210,8 +254,8 @@ await page.route("**/*", async (route) => {
             __typename: "MailboxPage",
             cached: false,
             generation: "1",
-            total: 0,
-            items: [],
+            total: inbox.length,
+            items: inbox,
           },
           drafts: [],
         },
@@ -338,8 +382,87 @@ try {
     remote: false,
     admin: true,
   });
+  unavailable = true;
   await page.reload();
+  const outage = page
+    .locator('.fa-toast[data-tone="danger"]')
+    .filter({ hasText: "temporarily unavailable (502)" });
+  await outage.waitFor();
+  for (const mode of ["light", "dark"]) {
+    const contrast = await outage.evaluate((element, mode) => {
+      const root = document.documentElement;
+      const previous = root.dataset.mode;
+      root.dataset.mode = mode;
+      const ctx = document.createElement("canvas").getContext("2d");
+      function luminance(color) {
+        ctx.clearRect(0, 0, 1, 1);
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, 1, 1);
+        const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+        if (a !== 255) throw Error("Expected opaque toast colors");
+        const linear = (n) =>
+          n <= 10 ? n / 3294.6 : ((n / 255 + 0.055) / 1.055) ** 2.4;
+        return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+      }
+      const bg = luminance(getComputedStyle(element).backgroundColor);
+      const fg = luminance(
+        getComputedStyle(element.querySelector(".fa-toast-description")).color,
+      );
+      if (previous) root.dataset.mode = previous;
+      else delete root.dataset.mode;
+      return (Math.max(bg, fg) + 0.05) / (Math.min(bg, fg) + 0.05);
+    }, mode);
+    assert.ok(contrast >= 4.5, mode + " toast contrast " + contrast);
+  }
+  await outage.getByText("Retry", { exact: true }).click();
+  await outage.waitFor();
+  unavailable = false;
+  await outage.getByText("Retry", { exact: true }).click();
+  await outage.waitFor({ state: "detached" });
   await button("Settings").click();
+  const alerts = page.getByRole("switch", { name: "Browser notifications" });
+  await alerts.click();
+  await page.keyboard.press("Escape");
+  const mail = (id, category, spam = 0, seen = false) => ({
+    __typename: "Summary",
+    id: String(id),
+    subject: "Message " + id,
+    sender: "sender@example.test",
+    to: address,
+    preview: "",
+    seen,
+    flagged: false,
+    hasAttachments: false,
+    date: 1700000000,
+    brand: null,
+    decisions: [
+      {
+        __typename: "Decision",
+        category,
+        spam,
+        phishing: 0,
+        urgent: 0,
+        provider: "test",
+      },
+    ],
+  });
+  inbox = [
+    mail(4, "spam"),
+    mail(3, "work", 0.7),
+    mail(2, "personal", 0, true),
+    mail(1, "work"),
+  ];
+  await button("Refresh").click();
+  await page.waitForFunction(() => window.alerts.length > 0);
+  assert.deepEqual(
+    await page.evaluate(() => window.alerts.map((a) => a.body)),
+    ["Message 1"],
+  );
+  await button("Refresh").click();
+  await button("Settings").click();
+  await alerts.click();
+  assert.equal(await page.evaluate(() => window.alerts.length), 1);
+  inbox = [];
   await tab("Linked mailboxes").click();
   await button("Add mailbox").click();
   await page.getByLabel("Incoming protocol").getByText("POP3").waitFor();
@@ -622,6 +745,21 @@ try {
   await button("Done").click();
   await button("Account menu").click();
   await item("Mailbox settings").click();
+  await tab("Aliases and forwarding").click();
+  await page.getByPlaceholder("name@example.test").fill("orders@example.test");
+  await button("Add alias").click();
+  await page.getByText("orders@example.test", { exact: true }).waitFor();
+  await page
+    .getByText("This mailbox (forwarding off)", { exact: true })
+    .click();
+  await page.getByRole("option", { name: "other@example.test" }).click();
+  await button("Save forwarding").click();
+  await dialog.getByRole("button", { name: "Forward mail" }).click();
+  await page
+    .getByLabel("Deliver new mail to")
+    .filter({ hasText: "other@example.test" })
+    .waitFor();
+  assert.equal(routes.forward, "other@example.test");
   await tab("Sender logos").click();
   await button("example.test").click();
   await page.getByText("Current logo for example.test").waitFor();

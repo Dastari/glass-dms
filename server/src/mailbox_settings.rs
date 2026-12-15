@@ -157,7 +157,7 @@ fn import(db: &mut Connection, email: &str, folder: &str, files: Vec<Upload>) ->
     Ok(json!({"copied":copied,"skipped":messages.len()-copied}))
 }
 
-pub fn handle(user: &User, input: &Value, files: Vec<Upload>) -> Result<Response> {
+pub fn handle(user: &User, primary: &str, input: &Value, files: Vec<Upload>) -> Result<Response> {
     if !engine::enabled() {
         return Ok(error(403, "Hosted mailbox required."));
     }
@@ -166,6 +166,13 @@ pub fn handle(user: &User, input: &Value, files: Vec<Upload>) -> Result<Response
     }
     if user.remote.is_none() && engine::verify_account(&user.email, &user.password).is_err() {
         return Ok(error(401, "Reconnect this mailbox."));
+    }
+    if matches!(
+        field(input, "action"),
+        "routing" | "alias-add" | "alias-remove" | "forward"
+    ) && files.is_empty()
+    {
+        return admin::mail_routes(primary, &user.email, input);
     }
     let result = match field(input, "action") {
         "brand-list" | "brand-get" | "brand-set" | "brand-remove" if user.protocol == "imap" => {

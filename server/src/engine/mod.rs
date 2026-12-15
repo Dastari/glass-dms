@@ -20,7 +20,7 @@ pub mod outbound;
 mod pop;
 mod search;
 mod smtp;
-pub(crate) use smtp::has_utf8_headers;
+pub(crate) use smtp::{check_recipient, has_utf8_headers};
 pub const LIMIT: usize = 25 * 1024 * 1024;
 pub fn enabled() -> bool {
     env::var("GLASS_NATIVE").as_deref() == Ok("1")

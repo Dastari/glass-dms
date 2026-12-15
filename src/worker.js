@@ -53,3 +53,16 @@ self.addEventListener("fetch", (event) => {
 self.addEventListener("message", (event) => {
   if (event.data === "activate-update") event.waitUntil(self.skipWaiting());
 });
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(
+    (async () => {
+      const windows = await clients.matchAll({ type: "window" });
+      const mail = windows.find(
+        (client) => new URL(client.url).pathname === "/",
+      );
+      if (mail) await mail.focus();
+      else await clients.openWindow("/");
+    })(),
+  );
+});

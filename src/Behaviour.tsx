@@ -1,3 +1,4 @@
+import { MailRoutes } from "./MailRoutes";
 import { EmailInput } from "glass-ux/email-field";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -11,6 +12,7 @@ import { Checkbox } from "glass-ux/checkbox";
 import { SearchField } from "glass-ux/input";
 import {
   IconDatabase,
+  IconMail,
   IconImage,
   IconGitBranch,
   IconBan,
@@ -455,6 +457,16 @@ export function behaviourSections(session: Session): SettingsSection[] {
       icon: <IconBan />,
       content: <BlockedPanel session={session} />,
     },
+    ...(!session.remote
+      ? [
+          {
+            value: "routing",
+            label: "Aliases and forwarding",
+            icon: <IconMail />,
+            content: <MailRoutes key={session.email} session={session} />,
+          },
+        ]
+      : []),
     ...(!session.remote && session.protocol === "imap"
       ? [
           {

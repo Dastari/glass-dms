@@ -79,6 +79,16 @@ fn resolve(db: &Connection, to: &str) -> Result<Option<String>> {
     }
     admin::postmaster(db)
 }
+pub(crate) fn check_recipient(address: &str) -> Result<()> {
+    let db = storage::open(&file())?;
+    db.execute_batch("PRAGMA query_only=ON")?;
+    let address = mailbox(address)
+        .context("invalid recipient")?
+        .to_ascii_lowercase();
+    let target = lookup(&db, &address)?.context("no active local delivery")?;
+    println!("{address} -> {target}");
+    Ok(())
+}
 fn lookup(db: &Connection, to: &str) -> Result<Option<String>> {
     Ok(db
         .query_row(

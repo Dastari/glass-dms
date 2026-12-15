@@ -160,7 +160,24 @@ Hosted SMTP and scheduled imports into Inbox enqueue work in the delivery transa
 
 Press **?** or open **Keyboard shortcuts** in the account menu for the full list. F6 cycles panes. Use arrows to navigate, Shift with arrows to select a range, Ctrl/Command+Space to toggle and Ctrl/Command+A to select the page. Delete moves messages to Trash. Shift+Delete asks before permanently deleting the selection. Press / to search and Ctrl/Command+Z to undo a reversible action.
 
+### Aliases and forwarding
+
+Open **Mailbox settings → Aliases and forwarding** on a hosted mailbox you own. An alias is another receiving address for the same mailbox. It does not create a login or grant send-as access. Only enabled domains assigned to your account are available. Removing a domain grant stops delivery through aliases on that domain.
+
+Forwarding redirects new messages and mail to your aliases to one other active hosted mailbox you own. Only the destination receives a copy. Existing messages stay where they are. Choose **This mailbox (forwarding off)** and save to restore local delivery. Loops, chains and external destinations are blocked. Administrators can set a local redirect between different owners in **Users and mailboxes**. If a destination is disabled, incoming delivery is rejected until the redirect is changed or the destination reactivated.
+
+To resolve an explicit address or alias without sending mail, run `/app/glass-dms --check-recipient user@example.com` inside the webmail container. This checks the local routing database only. Upstream providers may have separate forwarding settings.
+
+### Browser notifications
+
+Enable **Settings → Account → Browser notifications** and allow notifications in the browser. This opt-in is specific to the signed-in account and browser. The sender and subject may appear on your lock screen. Alerts use the latest 50 Inbox messages in the active mailbox, including when another folder is open. The first live refresh establishes a baseline. Subsequent checks run about every 30 seconds while Glass Mail is open. Sleeping devices or suspended tabs can delay checks. Closing the app stops them.
+
+Alerts skip read mail and any message matching one of the selected Cleanup categories at check time, including the spam and phishing score thresholds. Unclassified mail is eligible. Enabling notifications does not send messages for AI analysis.
+
 ### Cleanup and appearance
+
+**Settings → Appearance → Dark mode for email** adapts HTML mail to the dark theme by default. Use the sun or moon beside Details to switch colours for a single message. The style is confined to the reading pane. It never changes the stored message or quoted content in a reply or forward.
+
 
 **Cleanup** above Settings moves classified Inbox messages to Junk. Spam and Phishing are selected by default. Use the chevron to choose categories for this mailbox in this browser. Right-click a custom folder and choose **Cleanup** to apply the same rules there. Cleanup checks all pages, ignores search filters and leaves unclassified messages alone. It uses saved results without contacting an AI provider. Use **Process** first to classify new messages.
 

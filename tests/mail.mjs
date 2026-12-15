@@ -12,6 +12,27 @@ const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
 page.setDefaultTimeout(15000);
 try {
+  await page.route("**/api/preferences", (route) =>
+    route.request().postDataJSON().action === "get"
+      ? route.fulfill({
+          json: {
+            email: username,
+            appearance: { mode: "dark", darkMail: true },
+          },
+        })
+      : route.continue(),
+  );
+  await page.route("**/api/message?*", async (route) => {
+    const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response });
+    const data = await response.json();
+    if (data.html)
+      data.body =
+        '<div style="background-color:white;color:black">' +
+        data.body +
+        "</div>";
+    return route.fulfill({ response, json: data });
+  });
   await page.goto("http://localhost:8890/");
   await page.getByText("Sign in to your account.").waitFor();
   assert.equal(await page.getByText(/^(IMAP|POP3)$/).count(), 0);
@@ -261,6 +282,29 @@ try {
     .filter({ hasText: "Hello from Glass Mail" })
     .waitFor();
 
+  const frame = page.frameLocator('iframe[title="Email content"]');
+  for (const [background, button] of [
+    ["rgba(0, 0, 0, 0)", "Show original colours"],
+    ["rgb(255, 255, 255)", "Use dark colours"],
+  ]) {
+    await frame.locator("body > div[style]").first().waitFor();
+    assert.equal(
+      await frame
+        .locator("body > div[style]")
+        .first()
+        .evaluate((el) => getComputedStyle(el).backgroundColor),
+      background,
+    );
+    await page.getByRole("button", { name: button }).click();
+    await page.waitForFunction(
+      (dark) =>
+        document
+          .querySelector('iframe[title="Email content"]')
+          .srcdoc.includes("color-scheme:dark") === dark,
+      button === "Use dark colours",
+    );
+    await frame.locator("body strong").first().waitFor();
+  }
   const originalSize = page.viewportSize();
   for (const height of [480, 900]) {
     await page.setViewportSize({ width: 1270, height });
@@ -443,6 +487,8 @@ try {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await flow.getByRole("button", { name: "Copy headers" }).click();
   await page.getByText("Headers copied").waitFor();
+  await page.mouse.move(1, 1);
+  await page.getByText("Headers copied").waitFor({ state: "detached" });
   const headers = await page.evaluate(() => navigator.clipboard.readText());
   assert.match(headers, /^Received:/im);
   assert.ok(headers.includes(subject));
@@ -494,6 +540,10 @@ try {
     .waitFor();
   await page.waitForFunction(() =>
     document.activeElement?.matches(".fa-rich-text-editable"),
+  );
+  assert.doesNotMatch(
+    await composer.locator(".fa-rich-text-editable").innerHTML(),
+    /color-scheme|color-mix|background-color/,
   );
   await page.keyboard.insertText("Top reply");
   const paras = await composer

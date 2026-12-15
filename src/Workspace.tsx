@@ -1,12 +1,15 @@
+import { useInboxNotifications } from "./Notifications";
 import { useNavigate } from "@tanstack/react-router";
 import { usePrepareUpdate } from "./pwa";
 import { useUndoSend } from "./useUndoSend";
 import { ReactionBar, ReactionPicker, useReactions } from "./Reactions";
-import { Fragment } from "react";
+import { Fragment, useMemo } from "react";
 import { useMailWindow } from "./useMailWindow";
 import { useTabTitle } from "./tabTitle";
 import { source, splitTarget, useVIP } from "./smart";
-import { IconBan } from "glass-ux/icons";
+import { useAppearance } from "glass-ux/appearance";
+import { useDarkMail } from "./accountAppearance";
+import { IconBan, IconMoon, IconSun } from "glass-ux/icons";
 import { useMailHistory, type Receipt } from "./useMailHistory";
 import { Undo2 } from "lucide-react";
 import { useProcess, Tags, MailboxMenu, urgent, type Scope } from "./Process";
@@ -639,6 +642,50 @@ function cleanHtml(body: string) {
   root.append(fragment);
   return root.innerHTML;
 }
+// Only this sandboxed document receives reader colours. Quotes use cleanHtml directly.
+function HtmlMessage({ body, dark }: { body: string; dark: boolean }) {
+  const { appearance } = useAppearance();
+  const [ink, setInk] = useState({ text: "#eeeef2", link: "#91bfff" });
+  useEffect(() => {
+    if (!dark) return;
+    // Glass UX applies its palette to the root after the appearance render.
+    const frame = requestAnimationFrame(() => {
+      const probe = document.createElement("span");
+      document.body.append(probe);
+      function color(token: string) {
+        probe.style.color = `var(--${token})`;
+        return getComputedStyle(probe).color;
+      }
+      setInk({ text: color("fg"), link: color("accent-text") });
+      probe.remove();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [dark, appearance]);
+  const markup = useMemo(() => cleanHtml(body), [body]);
+  const colors = dark
+    ? `
+    :root {color-scheme:dark;background:transparent}
+    body {color:${ink.text};background:transparent}
+    body * {background-color:transparent!important;color:inherit!important;border-color:color-mix(in srgb,currentColor 25%,transparent)!important}
+    a[href] {color:${ink.link}!important;text-decoration:underline!important}
+    a[href][style*="background-color"] {background-color:color-mix(in srgb,currentColor 16%,transparent)!important}
+  `
+    : "body{color:#202025;background:white}";
+  return (
+    <iframe
+      title="Email content"
+      style={{ colorScheme: dark ? "dark" : "light" }}
+      sandbox="allow-popups allow-popups-to-escape-sandbox"
+      referrerPolicy="no-referrer"
+      srcDoc={
+        '<meta http-equiv="Content-Security-Policy" content="default-src &apos;none&apos;; style-src &apos;unsafe-inline&apos;"><style>body{font:17px/1.55 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;overflow-wrap:anywhere;-webkit-font-smoothing:antialiased} table{max-width:100%}' +
+        colors +
+        "</style>" +
+        markup
+      }
+    />
+  );
+}
 export function Workspace({
   session,
   logout,
@@ -918,6 +965,18 @@ export function Workspace({
     staleTime: 0,
   });
   const current = detail.data;
+  const { resolvedMode } = useAppearance();
+  const [darkMail] = useDarkMail();
+  const [readerOverride, setReaderOverride] = useState<boolean>();
+  useEffect(
+    () => setReaderOverride(undefined),
+    [folder, selected?.id, selectedGeneration, darkMail, resolvedMode],
+  );
+  const useDarkColors = readerOverride ?? darkMail;
+  const toggleLabel = useDarkColors
+    ? "Show original colours"
+    : "Use dark colours";
+
   useEffect(() => {
     if (current) {
       void qc.invalidateQueries({ queryKey: ["messages", folder] });
@@ -1180,6 +1239,36 @@ export function Workspace({
     windowList.error ||
     detail.error ||
     drafts.error;
+  const failedResource = folders.error
+    ? "folders"
+    : list.error || windowList.error
+      ? "messages"
+      : detail.error
+        ? "this message"
+        : "drafts";
+  useEffect(() => {
+    if (!error) return;
+    const id = toast.danger(`Couldn’t load ${failedResource}`, {
+      description: /\b502\b/.test(error.message)
+        ? "The mail server is temporarily unavailable (502)."
+        : error.message,
+      timeout: 0,
+      action: {
+        label: "Retry",
+        onClick: () => {
+          void qc.refetchQueries({
+            type: "active",
+            predicate: ({ queryKey, state }) =>
+              state.status === "error" &&
+              ["folders", "messages", "message", "drafts"].includes(
+                String(queryKey[0]),
+              ),
+          });
+        },
+      },
+    });
+    return () => toast.dismiss(id);
+  }, [error, failedResource, qc]);
   const desktopMode = useSyncExternalStore(watchSize, () => wide.matches);
   const sortOptions = [
     { value: "newest", label: "Newest first" },
@@ -1272,6 +1361,7 @@ export function Workspace({
     } catch {}
     return ["spam", "phishing"];
   });
+  useInboxNotifications(session, cleanupTags);
   async function moveFolderMessages(
     action: "cleanup" | "empty",
     source: string,
@@ -3092,13 +3182,26 @@ export function Workspace({
               </div>
               <div className="sender-time">
                 <time>{stamp(current.date)}</time>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setDetails(!details)}
-                >
-                  {details ? "Hide details" : "Details"}
-                </Button>
+                <div className="reader-options">
+                  {current.html && resolvedMode === "dark" && (
+                    <Tooltip content={toggleLabel}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={toggleLabel}
+                        icon={useDarkColors ? <IconSun /> : <IconMoon />}
+                        onClick={() => setReaderOverride(!useDarkColors)}
+                      />
+                    </Tooltip>
+                  )}
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setDetails(!details)}
+                  >
+                    {details ? "Hide details" : "Details"}
+                  </Button>
+                </div>
               </div>
             </div>
             {details && (
@@ -3140,14 +3243,9 @@ export function Workspace({
             {current.reaction &&
             !current.html &&
             current.body.trim() === current.reaction ? null : current.html ? (
-              <iframe
-                title="Email content"
-                sandbox="allow-popups allow-popups-to-escape-sandbox"
-                referrerPolicy="no-referrer"
-                srcDoc={
-                  '<meta http-equiv="Content-Security-Policy" content="default-src &apos;none&apos;; style-src &apos;unsafe-inline&apos;"><style>body{font:17px/1.55 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:#202025;background:white;overflow-wrap:anywhere;-webkit-font-smoothing:antialiased} table{max-width:100%}</style>' +
-                  cleanHtml(current.body)
-                }
+              <HtmlMessage
+                body={current.body}
+                dark={resolvedMode === "dark" && useDarkColors}
               />
             ) : (
               <div className="body-text">{current.body}</div>
@@ -3370,20 +3468,6 @@ export function Workspace({
               {contents.list}
               {contents.reader}
             </>
-          )}
-
-          {error && (
-            <Notice
-              className="notice"
-              tone="danger"
-              action={
-                <Button onClick={() => void qc.invalidateQueries()}>
-                  Retry
-                </Button>
-              }
-            >
-              {error.message}
-            </Notice>
           )}
 
           {fileList && (
