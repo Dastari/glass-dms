@@ -788,6 +788,33 @@ try {
     .waitFor();
   assert.equal(routes.forward, "other@example.test");
   await tab("Sender logos").click();
+  const upload = page.locator('input[type="file"]').last();
+  const png = async (size) =>
+    Buffer.from(
+      await page.evaluate((n) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = n;
+        return canvas.toDataURL().split(",")[1];
+      }, size),
+      "base64",
+    );
+  await upload.setInputFiles({
+    name: "small.png",
+    mimeType: "image/png",
+    buffer: await png(8),
+  });
+  await page.getByText(/This image is 8 × 8/).waitFor();
+  await upload.setInputFiles({
+    name: "test.png",
+    mimeType: "image/png",
+    buffer: await png(64),
+  });
+  await page.getByAltText("Selected sender logo").waitFor();
+  await page.getByText(/Enter the sender domain above/).waitFor();
+  assert.ok(await button("Save logo").isDisabled());
+  await field("Sender domain").fill("sender.test");
+  assert.ok(await button("Save logo").isEnabled());
+  await button("Clear selection").click();
   await button("example.test").click();
   await page.getByText("Current logo for example.test").waitFor();
   await page
