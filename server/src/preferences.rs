@@ -65,6 +65,12 @@ pub fn handle(app: &App, primary: &User, body: &Value) -> Result<Response> {
         return Ok(Json(json!({"confirmReactions":enabled})).into_response());
     }
     let mut db = engine::store()?;
+    if matches!(
+        field(body, "action"),
+        "app-passwords" | "app-password-create" | "app-password-revoke"
+    ) {
+        return engine::app_passwords::handle(&mut db, primary, body);
+    }
     if field(body, "action") != "password" {
         return appearance(&storage::account(&primary.owner)?, &primary.email, body);
     }

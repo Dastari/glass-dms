@@ -2,7 +2,7 @@
 
 Glass DMS is the Rust mail server. **Glass Mail** is its web client.
 
-[Linux installer](docs/installation.md) · [Production readiness](docs/production-readiness.md) · [Administration and DNS](docs/administration.md) · [Migration and cutover](docs/migration.md) · [Updates and rollback](docs/releases.md) · [Storage and recovery](STORAGE.md)
+[Linux installer](docs/installation.md) · [External mail checks](docs/connectivity.md) · [Mail clients and app passwords](docs/mail-clients.md) · [Production readiness](docs/production-readiness.md) · [Administration and DNS](docs/administration.md) · [Migration and cutover](docs/migration.md) · [Updates and rollback](docs/releases.md) · [Storage and recovery](STORAGE.md)
 
 Glass DMS runs IMAP and POP3 clients and a mail server in the same Rust process. The native Docker profile serves the Glass UX web app, accepts SMTP mail, signs submissions and stores mail for IMAP and POP3 clients. TanStack Router and Query manage the React client. The password and browser session implementation uses agql-auth. The server is under development. Keep it in a private test environment pending interoperability, security and delivery testing.
 

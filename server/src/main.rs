@@ -448,7 +448,8 @@ async fn route(app: Arc<App>, ip: IpAddr, op: String, args: Map, req: Request) -
     }
     if matches!(op.as_str(), "preferences" | "admin")
         && engine::enabled()
-        && field(&body, "action") == "password"
+        && (field(&body, "action") == "password"
+            || (op == "preferences" && field(&body, "action") == "app-password-create"))
     {
         if method != Method::POST || h("x-glass-identity") != Some(&user.identity) {
             return Ok(error(403, "Missing mailbox identity."));

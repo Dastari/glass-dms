@@ -31,6 +31,17 @@ try {
   await footer.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByText("Primary account", { exact: true }).waitFor();
   await title("Account");
+  await tab("App passwords").click();
+  await button("New password").click();
+  await page.getByLabel("Device name").fill("Test phone");
+  assert.equal(
+    await page
+      .getByRole("switch", { name: "IMAP" })
+      .getAttribute("aria-checked"),
+    "true",
+  );
+  assert.equal(await button("Generate password").isDisabled(), true);
+  await button("Cancel").click();
   await button("Done").click();
   await title("Inbox");
   const panes = await page
@@ -67,6 +78,12 @@ try {
   await tab("Domains").click();
   await button("glass.test").click();
   await page.locator(".admin-zone").filter({ hasText: "v=DMARC1" }).waitFor();
+  await tab("External mail check").click();
+  await page.getByRole("switch", { name: "Include POP3" }).click();
+  await page
+    .locator("code")
+    .filter({ hasText: "--services 25,465,587,993,995" })
+    .waitFor();
   await button("Done").click();
   await tab("Message analysis").click();
   await page.getByText("OpenAI Decisions API key", { exact: true }).waitFor();

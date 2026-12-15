@@ -1,0 +1,37 @@
+name: External mail check
+on:
+  workflow_dispatch:
+    inputs:
+      domain:
+        description: Hosted domain you operate
+        required: true
+        type: string
+      host:
+        description: Your published MX hostname
+        required: true
+        type: string
+      services:
+        description: Expected public TCP services
+        type: choice
+        options:
+          - '25,465,587,993'
+          - '25,465,587,993,995'
+          - '25,465,587,993,995,143,110'
+          - '25,993'
+          - '25'
+permissions:
+  contents: read
+jobs:
+  mail:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify published mail services
+        env:
+          DOMAIN: ${{ inputs.domain }}
+          MX_HOST: ${{ inputs.host }}
+          SERVICES: ${{ inputs.services }}
+        run: python3 scripts/check_public_mail.py --domain "$DOMAIN" --host "$MX_HOST" --services "$SERVICES"

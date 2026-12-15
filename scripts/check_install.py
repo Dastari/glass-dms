@@ -3,12 +3,15 @@
 import imaplib
 import json
 import os
+import poplib
 import secrets
 import shutil
+import smtplib
 import socket
 import ssl
 import subprocess
 import tempfile
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -39,6 +42,80 @@ def free_ports():
             for sock in sockets:
                 sock.close()
     raise RuntimeError("No free port range")
+
+
+def check_devices(target, state, port, data, cookie):
+    headers = {
+        "X-Glass-Mail": "1",
+        "Content-Type": "application/json",
+        "Cookie": cookie,
+    }
+
+    def api(path, body=None, status=200):
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/{path}",
+            json.dumps(body).encode() if body else None,
+            headers,
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as response:
+                assert response.status == status
+                return json.load(response)
+        except urllib.error.HTTPError as e:
+            if e.code != status:
+                raise
+
+    headers["X-Glass-Identity"] = api("session")["identity"]
+    email = data["email"]
+    create = {
+        "action": "app-password-create",
+        "email": email,
+        "label": "Phone",
+        "currentPassword": data["password"],
+        "IMAP": True,
+    }
+    api("preferences", {**create, "currentPassword": "incorrect"}, 403)
+    api("preferences", {**create, "email": "other@trial.test"}, 403)
+    key = api("preferences", create)["secret"]
+    api("login", {"email": email, "password": key}, 401)
+    context = ssl.create_default_context(cafile=str(target / "keys/cert.pem"))
+    context.check_hostname = False
+    ports = state["ports"]
+    pop = poplib.POP3_SSL("127.0.0.1", ports["POP3S_PORT"], context=context, timeout=10)
+    pop.user(email)
+    try:
+        pop.pass_(key)
+        raise AssertionError("IMAP secret accepted on POP3")
+    except poplib.error_proto:
+        pop.quit()
+    client = imaplib.IMAP4_SSL(
+        "127.0.0.1", ports["IMAPS_PORT"], ssl_context=context, timeout=10
+    )
+    client.login(email, key)
+    listing = api("preferences", {"action": "app-passwords"})
+    (device,) = listing["devices"]
+    assert key not in json.dumps(listing) and device["lastProtocol"] == "IMAP"
+    api("preferences", {"action": "app-password-revoke", "id": device["id"]})
+    try:
+        assert client.noop()[0] != "OK"
+    except (imaplib.IMAP4.abort, OSError):
+        pass
+    finally:
+        client.shutdown()
+    other = api("preferences", {**create, "IMAP": False, "POP3": True, "SMTP": True})[
+        "secret"
+    ]
+    pop = poplib.POP3_SSL("127.0.0.1", ports["POP3S_PORT"], context=context, timeout=10)
+    pop.user(email)
+    pop.pass_(other)
+    pop.quit()
+    with smtplib.SMTP_SSL(
+        "127.0.0.1", ports["SUBMISSIONS_PORT"], context=context, timeout=10
+    ) as smtp:
+        smtp.login(email, other)
+    (device,) = api("preferences", {"action": "app-passwords"})["devices"]
+    api("preferences", {"action": "app-password-revoke", "id": device["id"]})
+    print("Scoped app passwords, web isolation and live revocation passed", flush=True)
 
 
 def recovery(target, state):
@@ -212,6 +289,8 @@ def check_install(parent, mode):
                     response.status == 200
                     and "secure" in response.headers["Set-Cookie"].lower()
                 )
+                cookie = response.headers["Set-Cookie"].split(";")[0]
+            check_devices(target, state, port, data, cookie)
         else:
             assert not (target / "keys/password").exists()
         run(INSTALL, target, "--resume", fail="Installation complete")

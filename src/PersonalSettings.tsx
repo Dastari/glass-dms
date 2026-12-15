@@ -1,3 +1,4 @@
+import { AppPasswords } from "./AppPasswords";
 import { NotificationSetting } from "./Notifications";
 import { Select } from "glass-ux/select";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -404,6 +405,12 @@ export default function PersonalSettings({
                 label: "Password",
                 icon: <KeyRound />,
                 content: <PasswordChange email={primary} />,
+              },
+              {
+                value: "app-passwords",
+                label: "App passwords",
+                icon: <MonitorSmartphone />,
+                content: <AppPasswords owner={primary} />,
               },
               ...(session.remote ? [] : [transfer]),
             ]

@@ -1487,6 +1487,7 @@ function Onboarding({
                 the mailboxes are ready.
               </Notice>
               <Records text={domain.zone} />
+              <Connectivity domain={name} host={state.host} />
               <Cloudflare domain={name} state={state} refresh={refresh} />
             </div>
           ),
@@ -1684,6 +1685,67 @@ function Delivery({
     </div>
   );
 }
+function Connectivity({ domain, host }: { domain: string; host: string }) {
+  const [pop, setPop] = useState(false);
+  const [legacy, setLegacy] = useState(false);
+  const ports =
+    "25,465,587,993" +
+    (pop ? ",995" : "") +
+    (legacy ? ",143" + (pop ? ",110" : "") : "");
+  if (![domain, host].every((name) => /^[a-z0-9][a-z0-9.-]*$/i.test(name)))
+    return <Notice>Configure a public DNS hostname first.</Notice>;
+  const command =
+    "python3 scripts/check_public_mail.py --domain " +
+    domain +
+    " --host " +
+    host +
+    " --services " +
+    ports;
+  return (
+    <div className="admin-stack">
+      <strong>External mail check</strong>
+      <Notice>
+        Run this from a trusted Glass DMS checkout outside your network. It
+        checks public MX records, SMTP delivery on 25, submission on 465 and
+        587, and IMAP on 993. Each service must answer with a valid TLS
+        certificate for {host}.
+      </Notice>
+      <SettingRow
+        label="Include POP3"
+        description="Check port 995"
+        control={
+          <Switch
+            aria-label="Include POP3"
+            checked={pop}
+            onCheckedChange={setPop}
+          />
+        }
+      />
+      <SettingRow
+        label="Include older client ports"
+        description={
+          pop
+            ? "Check IMAP on 143 and POP3 on 110 with TLS upgrade"
+            : "Check IMAP on 143 with STARTTLS"
+        }
+        control={
+          <Switch
+            aria-label="Include older client ports"
+            checked={legacy}
+            onCheckedChange={setLegacy}
+          />
+        }
+      />
+      <code style={{ overflowWrap: "anywhere" }}>{command}</code>
+      <CopyButton value={command} showLabel label="Copy check command" />
+      <small>
+        Run after publishing MX. Results appear in your terminal. This check
+        does not change forwarding, sign in or send messages.
+      </small>
+    </div>
+  );
+}
+
 function Records({ text }: { text: string }) {
   return (
     <>
@@ -2026,6 +2088,13 @@ export default function Admin({
       label: "DNS & DKIM",
       icon: IconKey,
       run: ([d]) => openDomain(d),
+    },
+    {
+      group: "manage",
+      id: "connectivity",
+      label: "External mail check",
+      icon: IconActivity,
+      run: ([d]) => openDomain(d, "connectivity"),
     },
     {
       group: "manage",
@@ -2642,6 +2711,14 @@ export default function Admin({
           }}
           footer={<Button onClick={() => setDomain("")}>Done</Button>}
           sections={[
+            {
+              label: "External mail check",
+              value: "connectivity",
+              icon: <IconActivity />,
+              content: (
+                <Connectivity domain={selected.name} host={state.host} />
+              ),
+            },
             {
               label: "DNS & DKIM",
               value: "dns",

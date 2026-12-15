@@ -1,3 +1,4 @@
+pub mod app_passwords;
 mod discovery;
 pub mod ownership;
 pub mod pull;
@@ -107,19 +108,30 @@ pub fn account(
 static ATTEMPTS: Mutex<Option<HashMap<IpAddr, Vec<Instant>>>> = Mutex::new(None);
 // Each listener gives one OS thread to a connection. Recheck the login on
 // each command so password changes and disabled domains revoke live clients.
+enum Credential {
+    Password(String),
+    Device(String),
+}
 thread_local! {
- static LOGIN:std::cell::OnceCell<(String,String)>=const {std::cell::OnceCell::new()};
+ static LOGIN:std::cell::OnceCell<(String,Credential)>=const {std::cell::OnceCell::new()};
 }
 fn check_login(db: &Connection) -> Result<()> {
     LOGIN.with(|login| -> Result<()> {
-        if let Some((email, hash)) = login.get() {
-            ensure!(
-                db.prepare_cached(
-                    "SELECT 1 FROM accessible_accounts a WHERE email=? AND hash=? AND a.enabled=1"
-                )?
-                .exists(params![email, hash])?,
-                "revoked"
-            )
+        if let Some((email, credential)) = login.get() {
+            let valid = match credential {
+                Credential::Password(value) => db
+                    .prepare_cached(
+                        "SELECT 1 FROM accessible_accounts WHERE email=? AND hash=? AND enabled=1",
+                    )?
+                    .exists(params![email, value])?,
+                Credential::Device(id) => db
+                    .prepare_cached(
+                        "SELECT 1 FROM app_passwords JOIN enabled_mailboxes USING(email,owner)
+                     WHERE email=? AND id=?",
+                    )?
+                    .exists(params![email, id])?,
+            };
+            ensure!(valid, "revoked");
         }
         Ok(())
     })
@@ -179,8 +191,16 @@ fn authenticate(email: &str, pass: &str, ip: IpAddr, protocol: &str) -> Result<S
         ensure!(a.len() < 20);
         a.push(now);
     }
-    let hash =
-        verify_account(&email, pass).inspect_err(|_| record("", "Sign-in failed", protocol))?;
+    let hash = if pass.starts_with("gdms_") && pass.len() == 37 {
+        app_passwords::verify(&store()?, &email, pass, protocol)?
+    } else {
+        None
+    }
+    .map_or_else(
+        || verify_account(&email, pass).map(Credential::Password),
+        |id| Ok(Credential::Device(id)),
+    )
+    .inspect_err(|_| record("", "Sign-in failed", protocol))?;
     if !ip.is_loopback() || !matches!(protocol, "IMAP" | "POP3") {
         record(&email, "Sign-in", protocol);
     }

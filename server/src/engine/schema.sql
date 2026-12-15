@@ -183,3 +183,22 @@ END;
 CREATE TRIGGER IF NOT EXISTS activity_domain AFTER UPDATE OF enabled ON domains BEGIN
  INSERT INTO activity(event,detail) VALUES(CASE WHEN new.enabled THEN 'Domain enabled' ELSE 'Domain disabled' END,new.name);
 END;
+
+CREATE TABLE IF NOT EXISTS app_passwords(
+ id TEXT PRIMARY KEY, digest BLOB UNIQUE NOT NULL,
+ email TEXT NOT NULL REFERENCES accounts(email) ON DELETE CASCADE,
+ owner TEXT NOT NULL, label TEXT NOT NULL, protocols TEXT NOT NULL,
+ created INTEGER NOT NULL DEFAULT(unixepoch()), last_used INTEGER, last_protocol TEXT);
+CREATE INDEX IF NOT EXISTS devices_by_owner ON app_passwords(owner,email);
+CREATE TRIGGER IF NOT EXISTS reset_mail_devices AFTER UPDATE OF hash ON accounts BEGIN
+ DELETE FROM app_passwords WHERE email=new.email OR owner=new.email;
+END;
+CREATE TRIGGER IF NOT EXISTS reset_login_devices AFTER UPDATE OF hash ON login_users BEGIN
+ DELETE FROM app_passwords WHERE owner=new.email;
+END;
+CREATE TRIGGER IF NOT EXISTS remove_login_devices AFTER DELETE ON login_users BEGIN
+ DELETE FROM app_passwords WHERE owner=old.email;
+END;
+CREATE TRIGGER IF NOT EXISTS remove_owner_devices AFTER DELETE ON accounts BEGIN
+ DELETE FROM app_passwords WHERE owner=old.email;
+END;
