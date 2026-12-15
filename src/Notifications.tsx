@@ -6,6 +6,8 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Button } from "glass-ux/button";
+import { Notice } from "glass-ux/notice";
 import { SettingRow } from "glass-ux/setting-row";
 import { Switch } from "glass-ux/switch";
 import { toast } from "glass-ux/toast";
@@ -88,11 +90,61 @@ async function disablePush(session: Session) {
   const sub = await registration?.pushManager.getSubscription();
   await sub?.unsubscribe();
 }
+async function subscribeDevice(
+  registration: ServiceWorkerRegistration,
+  applicationServerKey: Uint8Array<ArrayBuffer>,
+) {
+  const manager = registration.pushManager;
+  try {
+    // Keep the subscription request directly in the user gesture, including on iOS.
+    return await manager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey,
+    });
+  } catch (error) {
+    // Some browsers retain a working subscription even when a new registration fails.
+    const existing = await manager.getSubscription().catch(() => null);
+    const stored = existing?.options?.applicationServerKey;
+    if (
+      existing &&
+      stored &&
+      (!existing.expirationTime || existing.expirationTime > Date.now())
+    ) {
+      const bytes = new Uint8Array(stored);
+      if (
+        bytes.length === applicationServerKey.length &&
+        bytes.every((v, i) => v === applicationServerKey[i])
+      )
+        return existing;
+    }
+    throw error;
+  }
+}
+
+function pushProblem(error: unknown) {
+  if (permission() !== "granted")
+    return "Allow notifications for this site in your browser, then try again.";
+  const reason = error instanceof Error ? error.message : "";
+  if (!navigator.onLine) return "Reconnect to the internet, then try again.";
+  if (/push service error/i.test(reason)) {
+    const edge =
+      /Edg\//.test(navigator.userAgent) && /Windows/.test(navigator.userAgent);
+    return (
+      (edge
+        ? "Edge couldn’t register with Windows Push Notification Services. Restart Edge and try again. If it persists, try another network or browser."
+        : "Your browser couldn’t register with its push service. Restart the browser and try again, or try another network.") +
+      " Alerts still work while Glass Mail is open."
+    );
+  }
+  return "Browser registration failed. " + reason;
+}
+
 export function NotificationSetting({ session }: { session: Session }) {
   const on = useEnabled(session),
     background = useBackground(session);
   const access = useSyncExternalStore(subscribe, permission);
   const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
   const ready = useQuery({
     queryKey: ["push-key", session.primaryEmail],
     enabled: supportsPush() && on,
@@ -112,15 +164,26 @@ export function NotificationSetting({ session }: { session: Session }) {
     },
   });
   async function toggle(next: boolean, push = false) {
+    setProblem("");
     setBusy(true);
     try {
       if (push && next && ready.data) {
         const { registration, applicationServerKey } = ready.data;
-        const sub = await registration.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey,
-        });
-        await register(session, sub);
+        let sub: PushSubscription;
+        try {
+          sub = await subscribeDevice(registration, applicationServerKey);
+        } catch (error) {
+          setProblem(pushProblem(error));
+          return;
+        }
+        try {
+          await register(session, sub);
+        } catch (error) {
+          setProblem(
+            "Glass Mail couldn’t save this device. " + (error as Error).message,
+          );
+          return;
+        }
         localStorage.setItem(key(session) + ".background", "on");
       } else {
         if (!next && background) await disablePush(session);
@@ -167,8 +230,10 @@ export function NotificationSetting({ session }: { session: Session }) {
           description={
             !supportsPush()
               ? "Web Push is unavailable in this browser."
-              : (ready.error?.message ??
-                "Check all mailboxes even when Glass Mail is closed. Glass DMS uses encrypted access to linked accounts until you sign out or your session expires.")
+              : !background && ready.isPending
+                ? "Preparing background notifications…"
+                : (ready.error?.message ??
+                  "Check all mailboxes even when Glass Mail is closed. Glass DMS uses encrypted access to linked accounts until you sign out or your session expires.")
           }
           control={
             <Switch
@@ -179,6 +244,23 @@ export function NotificationSetting({ session }: { session: Session }) {
             />
           }
         />
+      )}
+      {on && !background && (problem || ready.isError) && (
+        <Notice tone="warning">
+          <div role="alert">
+            {problem || "Couldn’t prepare background notifications."}
+          </div>
+          <Button
+            size="sm"
+            disabled={busy || ready.isFetching}
+            onClick={() => {
+              if (!ready.data) void ready.refetch();
+              else void toggle(true, true);
+            }}
+          >
+            Retry background notifications
+          </Button>
+        </Notice>
       )}
     </>
   );

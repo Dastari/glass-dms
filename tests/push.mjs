@@ -31,19 +31,33 @@ try {
   };
   await page.addInitScript((sub) => {
     let current;
+    let attempts = 0;
     PushManager.prototype.subscribe = async (options) => {
       if (
         !options.userVisibleOnly ||
         options.applicationServerKey.length !== 65
       )
         throw Error("Invalid options");
+      attempts++;
+      if (attempts === 1) {
+        throw new DOMException(
+          "Registration failed - push service error",
+          "AbortError",
+        );
+      }
       current = {
+        options: { applicationServerKey: options.applicationServerKey.buffer },
         toJSON: () => sub,
         unsubscribe: async () => {
           current = null;
           return true;
         },
       };
+      if (attempts === 3)
+        throw new DOMException(
+          "Registration failed - push service error",
+          "AbortError",
+        );
       return current;
     };
     PushManager.prototype.getSubscription = async () => current;
@@ -105,9 +119,21 @@ try {
         r.url().endsWith("/api/push") &&
         r.request().postDataJSON().action === action,
     );
+  await switchFor("Background notifications").click();
+  await page.getByText(/Alerts still work while Glass Mail is open/).waitFor();
+  assert.equal(
+    await switchFor("Background notifications").getAttribute("aria-checked"),
+    "false",
+  );
+  assert.equal(
+    await switchFor("Browser notifications").getAttribute("aria-checked"),
+    "true",
+  );
   const [response] = await Promise.all([
     push("subscribe"),
-    switchFor("Background notifications").click(),
+    page
+      .getByRole("button", { name: "Retry background notifications" })
+      .click(),
   ]);
   assert.equal(response.status(), 200);
   assert.ok((await response.json()).count > 0);
@@ -115,7 +141,18 @@ try {
     push("unsubscribe"),
     switchFor("Background notifications").click(),
   ]);
-  console.log("Push key, subscription and unsubscribe passed");
+  const [recovered] = await Promise.all([
+    push("subscribe"),
+    switchFor("Background notifications").click(),
+  ]);
+  assert.equal(recovered.status(), 200);
+  await Promise.all([
+    push("unsubscribe"),
+    switchFor("Background notifications").click(),
+  ]);
+  console.log(
+    "Push retry, existing subscription recovery and unsubscribe passed",
+  );
   const worker = context.serviceWorkers()[0];
   await page.close();
   const delivered = await worker.evaluate(async () => {
