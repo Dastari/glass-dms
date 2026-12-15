@@ -111,6 +111,13 @@ try {
   await button("Reply and actions").tap();
   await button("Reply all").waitFor();
   await snap("actions");
+  await button("More actions").tap();
+  await page.getByRole("menuitem", { name: "Message details" }).tap();
+  await page
+    .getByRole("dialog", { name: "Message details" })
+    .getByRole("button", { name: "Done" })
+    .tap();
+  await button("Reply and actions").tap();
   await button("Reply").tap();
   await button("Dismiss").waitFor();
   await snap("compose");

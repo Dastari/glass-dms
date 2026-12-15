@@ -480,6 +480,20 @@ try {
       assert.equal(await page.locator(".reader-attachments").count(), 1);
     }
   }
+  const toolbar = page.getByRole("toolbar", { name: "Message actions" });
+  assert.equal(await toolbar.locator(".fa-toolbar-more:visible").count(), 0);
+  assert.equal(
+    await page
+      .locator(".sender")
+      .getByRole("button", { name: "Details" })
+      .count(),
+    0,
+  );
+  await toolbar.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Message details" }).click();
+  const details = page.getByRole("dialog", { name: "Message details" });
+  await details.getByText(subject, { exact: true }).waitFor();
+  await details.getByRole("button", { name: "Done" }).click();
   await row.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Mail flow" }).click();
   const flow = page.getByRole("dialog", { name: "Mail flow" });

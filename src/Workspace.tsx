@@ -1894,6 +1894,11 @@ export function Workspace({
     return (
       <>
         {!group && row && reactionBar(target, context)}
+        {!row && current && (
+          <M.Item icon={<Info />} onClick={() => setDetails(true)}>
+            Message details
+          </M.Item>
+        )}
         <M.Item
           icon={<Sparkles />}
           onClick={() => processBox({ ...batch, ids: batch.ids || [batch.id] })}
@@ -1940,6 +1945,10 @@ export function Workspace({
             >
               Open message
             </M.Item>
+          </>
+        )}
+        {!group && (row || !phone) && (
+          <>
             <M.Item icon={<Reply />} onClick={() => reply("reply")}>
               Reply
             </M.Item>
@@ -3315,8 +3324,13 @@ export function Workspace({
           </div>
         ) : (
           <header>
+            {/* The message menu already contains every collapsible action. */}
             {selected && (
-              <Toolbar.Root aria-label="Message actions" className="actions">
+              <Toolbar.Root
+                aria-label="Message actions"
+                className="actions"
+                overflow={false}
+              >
                 <Toolbar.Button
                   label="Back to messages"
                   priority="always"
@@ -3331,30 +3345,35 @@ export function Workspace({
                   icon={<Reply />}
                 />
                 <Toolbar.Button
+                  className="reader-secondary"
                   label="Reply all"
                   disabled={!current || busy}
                   onClick={() => void run(() => respond("all"))}
                   icon={<ReplyAll />}
                 />
                 <Toolbar.Button
+                  className="reader-secondary"
                   label="Forward"
                   disabled={!current || busy}
                   onClick={() => void run(() => respond("forward"))}
                   icon={<Forward />}
                 />
                 <Toolbar.Button
+                  className="reader-secondary"
                   label="Move message"
                   icon={<FolderInput />}
                   disabled={busy}
                   onClick={() => chooseDestination("move", ref)}
                 />
                 <Toolbar.Button
+                  className="reader-compact-hide"
                   label={isTrash ? "Delete permanently" : "Move to Trash"}
                   disabled={busy}
                   onClick={() => void run(() => removeMessage())}
                   icon={<Trash2 />}
                 />
                 <Toolbar.Button
+                  className="reader-compact-hide"
                   label="Process"
                   priority="high"
                   icon={<Sparkles />}
@@ -3416,26 +3435,17 @@ export function Workspace({
               </div>
               <div className="sender-time">
                 <time>{stamp(current.date)}</time>
-                <div className="reader-options">
-                  {current.html && resolvedMode === "dark" && (
-                    <Tooltip content={toggleLabel}>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        aria-label={toggleLabel}
-                        icon={useDarkColors ? <IconSun /> : <IconMoon />}
-                        onClick={() => setReaderOverride(!useDarkColors)}
-                      />
-                    </Tooltip>
-                  )}
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setDetails(!details)}
-                  >
-                    {details ? "Hide details" : "Details"}
-                  </Button>
-                </div>
+                {current.html && resolvedMode === "dark" && (
+                  <Tooltip content={toggleLabel}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label={toggleLabel}
+                      icon={useDarkColors ? <IconSun /> : <IconMoon />}
+                      onClick={() => setReaderOverride(!useDarkColors)}
+                    />
+                  </Tooltip>
+                )}
               </div>
             </div>
             {details && (

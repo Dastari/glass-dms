@@ -582,11 +582,6 @@ body,
   flex-direction: column;
   align-items: end;
 }
-.reader-options {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-}
 .sender-time button {
   color: var(--mail-blue);
   font-size: 0.94rem;
@@ -1433,7 +1428,17 @@ body,
   container-name: mail-reader;
   container-type: inline-size;
 }
-@container mail-reader (width < 39rem) {
+@container mail-reader (width < 28rem) {
+  .actions .fa-toolbar-unit:has(.reader-secondary) {
+    display: none;
+  }
+}
+@container mail-reader (width < 21rem) {
+  .actions .fa-toolbar-unit:has(.reader-compact-hide) {
+    display: none;
+  }
+}
+@container mail-reader (width < 44rem) {
   .reader > header:has(.quick-reactions) {
     padding-inline: 0.25rem 6rem;
   }
