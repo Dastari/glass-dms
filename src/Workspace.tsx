@@ -1,3 +1,5 @@
+import { SwipeRow, usePhone, usePhoneViewport, useSwipe } from "./MobileMail";
+import { ChevronLeft, ChevronUp } from "lucide-react";
 import { PullRefresh } from "./PullRefresh";
 import { useInboxNotifications, useNotificationInbox } from "./Notifications";
 import { useNavigate } from "@tanstack/react-router";
@@ -750,7 +752,10 @@ export function Workspace({
   };
   const back = () => {
     setSelected(null);
-    requestAnimationFrame(() => opener.current?.focus());
+    requestAnimationFrame(() => {
+      opener.current?.focus({ preventScroll: true });
+      opener.current?.scrollIntoView({ block: "nearest" });
+    });
   };
 
   useEffect(() => {
@@ -1270,7 +1275,10 @@ export function Workspace({
     });
     return () => toast.dismiss(id);
   }, [error, failedResource, qc]);
-  const desktopMode = useSyncExternalStore(watchSize, () => wide.matches);
+  const phone = usePhone();
+  usePhoneViewport(phone);
+  const desktopMode =
+    useSyncExternalStore(watchSize, () => wide.matches) && !phone;
   const sortOptions = [
     { value: "newest", label: "Newest first" },
     { value: "oldest", label: "Oldest first" },
@@ -2385,6 +2393,124 @@ export function Workspace({
       <Settings />
     </IconButton>
   );
+  const [actionsOpen, setActionsOpen] = useState(false);
+  useEffect(() => {
+    setActionsOpen(false);
+  }, [selected?.id, phone]);
+  const edge = useSwipe("x", (dx) => {
+    if (dx < 60 || busy) return;
+    if (selected) back();
+    else if (choosing) clearSelection();
+    else setNav(true);
+  });
+  const index = visible.findIndex((i) => i.id === selected?.id);
+  function step(direction: number) {
+    const i = visible[index + direction];
+    if (!i || index < 0) return;
+    anchor.current = i.id;
+    setSelectedGeneration(generation);
+    setSelected(i);
+    setDetails(false);
+    opener.current =
+      windowList.rows.current?.querySelectorAll<HTMLElement>(".mail-row")[
+        index + direction
+      ] ?? null;
+  }
+  const filterMenu = (
+    <>
+      {!isDrafts && (
+        <Menu.Root>
+          <Menu.Trigger
+            render={
+              <Button
+                aria-label="Filter messages"
+                variant="ghost"
+                size="sm"
+                icon={<ListFilter />}
+              />
+            }
+          />
+          <Menu.Popup align="end">
+            {filters.map((v) => (
+              <Menu.Item
+                key={v.value}
+                onClick={() => selectView(v.value)}
+                trail={view === v.value ? "✓" : undefined}
+              >
+                {v.label}
+              </Menu.Item>
+            ))}
+          </Menu.Popup>
+        </Menu.Root>
+      )}
+    </>
+  );
+  const accountMenu = (
+    <Menu.Root>
+      <Menu.Trigger
+        render={
+          <Button variant="ghost" aria-label="Account menu" size="sm">
+            <Avatar size="md" name={session.email} />
+          </Button>
+        }
+      />
+      <Menu.Popup align="end">
+        <Menu.Item disabled>{session.email}</Menu.Item>
+        <Menu.Item trail="?" onClick={() => setShortcuts(true)}>
+          Keyboard shortcuts
+        </Menu.Item>
+        <Menu.Item
+          icon={<Undo2 />}
+          trail={navigator.platform.includes("Mac") ? "⌘Z" : "Ctrl+Z"}
+          disabled={busy || !history.label}
+          onClick={history.undo}
+        >
+          {history.label ? "Undo " + history.label.toLowerCase() : "Undo"}
+        </Menu.Item>
+        {session.mailboxes
+          .filter(
+            (m) => m.email !== session.email || m.protocol !== session.protocol,
+          )
+          .map((m) => (
+            <Menu.Item
+              key={m.protocol + m.email}
+              onClick={() => void navigate(() => switchMailbox(m))}
+            >
+              {m.email} · {m.protocol === "pop" ? "POP3" : "IMAP"}
+            </Menu.Item>
+          ))}
+        <Menu.Separator />
+        <Menu.Item
+          icon={<UserRound />}
+          onClick={() => void navigate(() => setSettings("user"))}
+        >
+          User settings
+        </Menu.Item>
+        <Menu.Item
+          icon={<Mailbox />}
+          onClick={() => void navigate(() => setSettings("mailbox"))}
+        >
+          Mailbox settings
+        </Menu.Item>
+        <Menu.Item icon={<Palette />} onClick={() => setSettings("appearance")}>
+          Appearance
+        </Menu.Item>
+
+        {session.admin && (
+          <Menu.Item icon={<Settings />} onClick={openAdmin}>
+            Server administration
+          </Menu.Item>
+        )}
+        <Menu.Separator />
+        <Menu.Item icon={<SquarePen />} onClick={compose}>
+          New message
+        </Menu.Item>
+        <Menu.Item icon={<LogOut />} onClick={() => void navigate(logout)}>
+          Sign out
+        </Menu.Item>
+      </Menu.Popup>
+    </Menu.Root>
+  );
   const contents = {
     nav: (
       <aside className="mail-nav">
@@ -2393,9 +2519,16 @@ export function Workspace({
             name={desktopMode ? "Hide sidebar" : "Close mailboxes"}
             onClick={() => (desktopMode ? setCollapsed(true) : setNav(false))}
           >
-            <PanelLeft />
+            {phone ? <ChevronLeft /> : <PanelLeft />}
           </IconButton>
-          {session.admin && settingsShortcut}
+          {phone && <strong>Mailboxes</strong>}
+          {phone ? (
+            <IconButton name="Compose" onClick={compose}>
+              <SquarePen />
+            </IconButton>
+          ) : (
+            session.admin && settingsShortcut
+          )}
         </div>
         <nav aria-label="Mail folders">
           {activeBox && (
@@ -2613,13 +2746,40 @@ export function Workspace({
     ),
     list: (
       <section className="list">
+        {phone && (
+          <div className="phone-nav">
+            {" "}
+            {(!desktopMode || collapsed) && (
+              <IconButton
+                name="Mailboxes"
+                onClick={() =>
+                  desktopMode ? setCollapsed(false) : setNav(true)
+                }
+              >
+                {phone ? <ChevronLeft /> : <PanelLeft />}
+              </IconButton>
+            )}
+            <span />
+            {!isDrafts && !choosing && (
+              <Button
+                variant="ghost"
+                onClick={() => setSelectMode(true)}
+                disabled={!visible.length}
+              >
+                Select
+              </Button>
+            )}
+            {accountMenu}
+          </div>
+        )}
         <div className="search-line">
-          {(!desktopMode || collapsed) && (
+          {phone && filterMenu}
+          {!phone && (!desktopMode || collapsed) && (
             <IconButton
               name="Mailboxes"
               onClick={() => (desktopMode ? setCollapsed(false) : setNav(true))}
             >
-              <PanelLeft />
+              {phone ? <ChevronLeft /> : <PanelLeft />}
             </IconButton>
           )}
           <form
@@ -2651,6 +2811,11 @@ export function Workspace({
               }}
             />
           </form>
+          {phone && (
+            <IconButton name="Compose" onClick={compose}>
+              <SquarePen />
+            </IconButton>
+          )}
         </div>
         <div className="list-heading">
           <div>
@@ -2721,7 +2886,7 @@ export function Workspace({
             </div>
           ) : (
             <div className="list-actions">
-              {!isDrafts && (
+              {!phone && !isDrafts && (
                 <IconButton
                   name="Select messages"
                   disabled={!visible.length}
@@ -2732,31 +2897,7 @@ export function Workspace({
                   <ListChecks />
                 </IconButton>
               )}
-              {!isDrafts && (
-                <Menu.Root>
-                  <Menu.Trigger
-                    render={
-                      <Button
-                        aria-label="Filter messages"
-                        variant="ghost"
-                        size="sm"
-                        icon={<ListFilter />}
-                      />
-                    }
-                  />
-                  <Menu.Popup align="end">
-                    {filters.map((v) => (
-                      <Menu.Item
-                        key={v.value}
-                        onClick={() => selectView(v.value)}
-                        trail={view === v.value ? "✓" : undefined}
-                      >
-                        {v.label}
-                      </Menu.Item>
-                    ))}
-                  </Menu.Popup>
-                </Menu.Root>
-              )}
+              {!phone && filterMenu}
               <Menu.Root>
                 <Menu.Trigger
                   render={
@@ -2769,6 +2910,17 @@ export function Workspace({
                   }
                 />
                 <Menu.Popup align="end">
+                  {phone && (
+                    <>
+                      <Menu.Item
+                        icon={<RefreshCw />}
+                        onClick={() => void qc.invalidateQueries()}
+                      >
+                        Refresh
+                      </Menu.Item>
+                      <Menu.Separator />
+                    </>
+                  )}
                   {sortOptions.map(({ value, label }) => (
                     <Menu.Item
                       key={value}
@@ -2785,12 +2937,14 @@ export function Workspace({
                   ))}
                 </Menu.Popup>
               </Menu.Root>
-              <IconButton
-                name="Refresh"
-                onClick={() => void qc.invalidateQueries()}
-              >
-                <RefreshCw />
-              </IconButton>
+              {!phone && (
+                <IconButton
+                  name="Refresh"
+                  onClick={() => void qc.invalidateQueries()}
+                >
+                  <RefreshCw />
+                </IconButton>
+              )}
             </div>
           )}
         </div>
@@ -2870,154 +3024,185 @@ export function Workspace({
                     }}
                   />
                 )}
-                <ContextMenu.Root disabled={busy}>
-                  <ContextMenu.Trigger className="mail-list-entry">
-                    <DraggableMail
-                      target={targetFor(i.id)}
-                      subject={i.subject}
-                      enabled={desktopMode && !collapsed && !busy}
-                      aria-pressed={choosing ? ids.includes(i.id) : undefined}
-                      className={
-                        "mail-row" +
-                        (!i.seen ? " unseen" : "") +
-                        (urgent(i.decisions) ? " urgent" : "") +
-                        (vip.blockedSender(i.sender) ? " blocked-sender" : "")
-                      }
-                      icon={
-                        <span
-                          className="mail-row-avatar"
-                          data-picking={choosing || undefined}
-                        >
-                          <SenderAvatar
-                            brand={outgoing ? undefined : i.brand}
-                            size="lg"
-                            name={
-                              label(outgoing ? i.to : i.sender) || "Unknown"
-                            }
-                          />
-                          {choosing &&
-                            (ids.includes(i.id) ? (
-                              <CheckCircle2 className="pick-icon" />
-                            ) : (
-                              <Circle className="pick-icon" />
-                            ))}
-                        </span>
-                      }
-                      selected={
-                        choosing ? ids.includes(i.id) : selected?.id === i.id
-                      }
-
-                      onClick={(e) => {
-                        if (
-                          selectMode ||
-                          e.metaKey ||
-                          e.ctrlKey ||
-                          e.shiftKey
-                        ) {
-                          toggle(i.id, e.shiftKey, e.metaKey || e.ctrlKey);
-                          return;
+                <SwipeRow
+                  busy={busy}
+                  enabled={phone && !choosing && !isDrafts}
+                  seen={i.seen}
+                  flagged={i.flagged}
+                  trash={isTrash}
+                  read={() =>
+                    void run(() =>
+                      act(
+                        i.seen ? "unread" : "read",
+                        undefined,
+                        targetFor(i.id),
+                      ),
+                    )
+                  }
+                  flag={() =>
+                    void run(() =>
+                      act(
+                        i.flagged ? "unflag" : "flag",
+                        undefined,
+                        targetFor(i.id),
+                      ),
+                    )
+                  }
+                  remove={() => void run(() => removeMessage(targetFor(i.id)))}
+                >
+                  <ContextMenu.Root disabled={busy}>
+                    <ContextMenu.Trigger className="mail-list-entry">
+                      <DraggableMail
+                        target={targetFor(i.id)}
+                        subject={i.subject}
+                        enabled={desktopMode && !collapsed && !busy}
+                        aria-pressed={choosing ? ids.includes(i.id) : undefined}
+                        className={
+                          "mail-row" +
+                          (!i.seen ? " unseen" : "") +
+                          (urgent(i.decisions) ? " urgent" : "") +
+                          (vip.blockedSender(i.sender) ? " blocked-sender" : "")
                         }
-                        const element = e.currentTarget as HTMLElement;
-                        if (
-                          isDrafts &&
-                          i.id === draft?.originalId &&
-                          folder === draft.originalFolder
-                        )
-                          return;
-                        void navigate(() => {
-                          clearSelection();
-                          if (isDrafts)
-                            return respond("edit", {
+                        icon={
+                          <span
+                            className="mail-row-avatar"
+                            data-picking={choosing || undefined}
+                          >
+                            <SenderAvatar
+                              brand={outgoing ? undefined : i.brand}
+                              size="lg"
+                              name={
+                                label(outgoing ? i.to : i.sender) || "Unknown"
+                              }
+                            />
+                            {choosing &&
+                              (ids.includes(i.id) ? (
+                                <CheckCircle2 className="pick-icon" />
+                              ) : (
+                                <Circle className="pick-icon" />
+                              ))}
+                          </span>
+                        }
+                        selected={
+                          choosing ? ids.includes(i.id) : selected?.id === i.id
+                        }
+
+                        onClick={(e) => {
+                          if (
+                            selectMode ||
+                            e.metaKey ||
+                            e.ctrlKey ||
+                            e.shiftKey
+                          ) {
+                            toggle(i.id, e.shiftKey, e.metaKey || e.ctrlKey);
+                            return;
+                          }
+                          const element = e.currentTarget as HTMLElement;
+                          if (
+                            isDrafts &&
+                            i.id === draft?.originalId &&
+                            folder === draft.originalFolder
+                          )
+                            return;
+                          void navigate(() => {
+                            clearSelection();
+                            if (isDrafts)
+                              return respond("edit", {
+                                folder,
+                                generation,
+                                id: i.id,
+                              });
+                            anchor.current = i.id;
+                            opener.current = element;
+                            setSelectedGeneration(generation);
+                            setSelected(i);
+                          });
+                        }}
+                        title={
+                          <span className="row-head">
+                            {vip.blockedSender(i.sender) && (
+                              <IconBan
+                                label="Blocked sender"
+                                className="blocked-icon"
+                              />
+                            )}
+                            <strong className={i.seen ? "" : "unread"}>
+                              {outgoing
+                                ? i.to
+                                  ? "To " + label(i.to)
+                                  : isDrafts
+                                    ? "Unaddressed draft"
+                                    : "Undisclosed recipients"
+                                : label(i.sender)}
+                            </strong>
+                            <Tags decisions={i.decisions} compact />
+                            <time>{stamp(i.date)}</time>
+                          </span>
+                        }
+                        meta={
+                          <>
+                            <span className="subject">{i.subject}</span>
+                            <span className="preview">
+                              {i.flagged && <Flag size={12} />}{" "}
+                              {i.preview || (outgoing ? i.sender : i.to)}
+                            </span>
+                          </>
+                        }
+                      />
+                      <Button
+                        className="mail-row-flag"
+                        variant="ghost"
+                        size="sm"
+                        aria-label={i.flagged ? "Remove flag" : "Flag message"}
+                        aria-pressed={i.flagged}
+                        disabled={busy}
+                        icon={
+                          <Flag fill={i.flagged ? "currentColor" : "none"} />
+                        }
+                        onClick={() =>
+                          void run(() =>
+                            act(i.flagged ? "unflag" : "flag", undefined, {
                               folder,
                               generation,
                               id: i.id,
-                            });
-                          anchor.current = i.id;
-                          opener.current = element;
-                          setSelectedGeneration(generation);
-                          setSelected(i);
-                        });
-                      }}
-                      title={
-                        <span className="row-head">
-                          {vip.blockedSender(i.sender) && (
-                            <IconBan
-                              label="Blocked sender"
-                              className="blocked-icon"
-                            />
-                          )}
-                          <strong className={i.seen ? "" : "unread"}>
-                            {outgoing
-                              ? i.to
-                                ? "To " + label(i.to)
-                                : isDrafts
-                                  ? "Unaddressed draft"
-                                  : "Undisclosed recipients"
-                              : label(i.sender)}
-                          </strong>
-                          <Tags decisions={i.decisions} compact />
-                          <time>{stamp(i.date)}</time>
-                        </span>
-                      }
-                      meta={
-                        <>
-                          <span className="subject">{i.subject}</span>
-                          <span className="preview">
-                            {i.flagged && <Flag size={12} />}{" "}
-                            {i.preview || (outgoing ? i.sender : i.to)}
-                          </span>
-                        </>
-                      }
-                    />
-                    <Button
-                      className="mail-row-flag"
-                      variant="ghost"
-                      size="sm"
-                      aria-label={i.flagged ? "Remove flag" : "Flag message"}
-                      aria-pressed={i.flagged}
-                      disabled={busy}
-                      icon={<Flag fill={i.flagged ? "currentColor" : "none"} />}
-                      onClick={() =>
-                        void run(() =>
-                          act(i.flagged ? "unflag" : "flag", undefined, {
-                            folder,
-                            generation,
-                            id: i.id,
-                          }),
-                        )
-                      }
-                    />
-                    {i.hasAttachments && (
-                      <Button
-                        className="mail-row-attachments"
-                        variant="ghost"
-                        size="sm"
-                        aria-label={
-                          "Attachments for " + (i.subject || "message")
-                        }
-                        aria-haspopup="dialog"
-                        icon={<Paperclip />}
-                        disabled={busy}
-                        onClick={() =>
-                          setFileList({
-                            ...source({ folder, generation, id: i.id }),
-                            subject: i.subject,
-                          })
+                            }),
+                          )
                         }
                       />
-                    )}
-                    <RowActions
-                      subject={i.subject}
-                      busy={busy}
-                      render={() => messageActions(i, generation, false, true)}
-                    />
-                  </ContextMenu.Trigger>
-                  <ContextMenu.Popup>
-                    <MessageMenuItems
-                      render={() => messageActions(i, generation, true)}
-                    />
-                  </ContextMenu.Popup>
-                </ContextMenu.Root>
+                      {i.hasAttachments && (
+                        <Button
+                          className="mail-row-attachments"
+                          variant="ghost"
+                          size="sm"
+                          aria-label={
+                            "Attachments for " + (i.subject || "message")
+                          }
+                          aria-haspopup="dialog"
+                          icon={<Paperclip />}
+                          disabled={busy}
+                          onClick={() =>
+                            setFileList({
+                              ...source({ folder, generation, id: i.id }),
+                              subject: i.subject,
+                            })
+                          }
+                        />
+                      )}
+                      <RowActions
+                        subject={i.subject}
+                        busy={busy}
+                        render={() =>
+                          messageActions(i, generation, false, true)
+                        }
+                      />
+                    </ContextMenu.Trigger>
+                    <ContextMenu.Popup>
+                      <MessageMenuItems
+                        render={() => messageActions(i, generation, true)}
+                      />
+                    </ContextMenu.Popup>
+                  </ContextMenu.Root>
+                </SwipeRow>
               </Fragment>
             ))}
           </div>
@@ -3096,82 +3281,107 @@ export function Workspace({
         className="reader"
         aria-label="Message"
       >
-        <header>
-          {selected && (
-            <Toolbar.Root aria-label="Message actions" className="actions">
-              <Toolbar.Button
-                label="Back to messages"
-                priority="always"
-                onClick={back}
-                icon={<ArrowLeft />}
-              />
-              <Toolbar.Button
-                label="Reply"
-                priority="high"
-                disabled={!current || busy}
-                onClick={() => void run(() => respond("reply"))}
-                icon={<Reply />}
-              />
-              <Toolbar.Button
-                label="Reply all"
-                disabled={!current || busy}
-                onClick={() => void run(() => respond("all"))}
-                icon={<ReplyAll />}
-              />
-              <Toolbar.Button
-                label="Forward"
-                disabled={!current || busy}
-                onClick={() => void run(() => respond("forward"))}
-                icon={<Forward />}
-              />
-              <Toolbar.Button
-                label="Move message"
-                icon={<FolderInput />}
-                disabled={busy}
-                onClick={() => chooseDestination("move", ref)}
-              />
-              <Toolbar.Button
-                label={isTrash ? "Delete permanently" : "Move to Trash"}
-                disabled={busy}
-                onClick={() => void run(() => removeMessage())}
-                icon={<Trash2 />}
-              />
-              <Toolbar.Button
-                label="Process"
-                priority="high"
-                icon={<Sparkles />}
-                disabled={busy}
-                onClick={() => processBox({ ...ref, ids: [ref.id] })}
-              />
-              <Toolbar.Item>
-                <Menu.Root>
-                  <Menu.Trigger
-                    render={
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        aria-label="More actions"
-                        disabled={busy}
-                        icon={<Ellipsis />}
-                      />
-                    }
-                  />
-                  <Menu.Popup align="end">
-                    {messageActions(
-                      visible.find((i) => i.id === selected.id) ?? selected,
-                      selectedGeneration,
-                      false,
-                    )}
-                  </Menu.Popup>
-                </Menu.Root>
-              </Toolbar.Item>
-            </Toolbar.Root>
-          )}
-          {selected && current && reactionBar(ref)}
-          <IconButton name="Compose" onClick={compose}>
-            <SquarePen />
-          </IconButton>
-        </header>
+        {phone && selected ? (
+          <div className="phone-nav">
+            <IconButton name="Back to messages" onClick={back}>
+              <ChevronLeft />
+            </IconButton>
+            <span />
+            <div className="phone-pill">
+              <IconButton
+                name="Previous message"
+                disabled={busy || index <= 0}
+                onClick={() => step(-1)}
+              >
+                <ChevronUp />
+              </IconButton>
+              <IconButton
+                name="Next message"
+                disabled={busy || index < 0 || index >= visible.length - 1}
+                onClick={() => step(1)}
+              >
+                <ChevronDown />
+              </IconButton>
+            </div>
+          </div>
+        ) : (
+          <header>
+            {selected && (
+              <Toolbar.Root aria-label="Message actions" className="actions">
+                <Toolbar.Button
+                  label="Back to messages"
+                  priority="always"
+                  onClick={back}
+                  icon={<ArrowLeft />}
+                />
+                <Toolbar.Button
+                  label="Reply"
+                  priority="high"
+                  disabled={!current || busy}
+                  onClick={() => void run(() => respond("reply"))}
+                  icon={<Reply />}
+                />
+                <Toolbar.Button
+                  label="Reply all"
+                  disabled={!current || busy}
+                  onClick={() => void run(() => respond("all"))}
+                  icon={<ReplyAll />}
+                />
+                <Toolbar.Button
+                  label="Forward"
+                  disabled={!current || busy}
+                  onClick={() => void run(() => respond("forward"))}
+                  icon={<Forward />}
+                />
+                <Toolbar.Button
+                  label="Move message"
+                  icon={<FolderInput />}
+                  disabled={busy}
+                  onClick={() => chooseDestination("move", ref)}
+                />
+                <Toolbar.Button
+                  label={isTrash ? "Delete permanently" : "Move to Trash"}
+                  disabled={busy}
+                  onClick={() => void run(() => removeMessage())}
+                  icon={<Trash2 />}
+                />
+                <Toolbar.Button
+                  label="Process"
+                  priority="high"
+                  icon={<Sparkles />}
+                  disabled={busy}
+                  onClick={() => processBox({ ...ref, ids: [ref.id] })}
+                />
+                <Toolbar.Item>
+                  <Menu.Root>
+                    <Menu.Trigger
+                      render={
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          aria-label="More actions"
+                          disabled={busy}
+                          icon={<Ellipsis />}
+                        />
+                      }
+                    />
+                    <Menu.Popup align="end">
+                      {messageActions(
+                        visible.find((i) => i.id === selected.id) ?? selected,
+                        selectedGeneration,
+                        false,
+                      )}
+                    </Menu.Popup>
+                  </Menu.Root>
+                </Toolbar.Item>
+              </Toolbar.Root>
+            )}
+            {selected && current && reactionBar(ref)}
+            <IconButton name="Compose" onClick={compose}>
+              <SquarePen />
+            </IconButton>
+          </header>
+        )}
         {!selected ? (
           <div className="reader-empty">
             <EmptyState icon={<Mail />}>
@@ -3281,6 +3491,104 @@ export function Workspace({
             files={messageFiles(current.attachments, ref)}
           />
         )}
+        {phone && selected && (
+          <div className="phone-reader-tools">
+            <div className="phone-pill">
+              <IconButton
+                name={isTrash ? "Delete permanently" : "Move to Trash"}
+                disabled={busy}
+                onClick={() => void run(() => removeMessage())}
+              >
+                <Trash2 />
+              </IconButton>
+              <IconButton
+                name="Move message"
+                disabled={busy}
+                onClick={() => chooseDestination("move", ref)}
+              >
+                <FolderInput />
+              </IconButton>
+              <IconButton
+                name="Reply and actions"
+                disabled={busy || !current}
+                onClick={() => setActionsOpen(true)}
+              >
+                <Reply />
+              </IconButton>
+            </div>
+            <Sheet.Root
+              side="bottom"
+              open={actionsOpen}
+              onOpenChange={setActionsOpen}
+            >
+              <Sheet.Popup
+                className="phone-actions"
+                aria-label="Message actions"
+              >
+                <Sheet.Body>
+                  <div className="phone-action-title">
+                    <strong>{selected.subject}</strong>
+                    <IconButton
+                      name="Close actions"
+                      onClick={() => setActionsOpen(false)}
+                    >
+                      <X />
+                    </IconButton>
+                  </div>
+                  <div className="phone-action-grid">
+                    {(["reply", "all", "forward"] as const).map((mode, k) => (
+                      <Button
+                        key={mode}
+                        icon={[<Reply />, <ReplyAll />, <Forward />][k]}
+                        onClick={() => {
+                          setActionsOpen(false);
+                          void run(() => respond(mode));
+                        }}
+                      >
+                        {["Reply", "Reply all", "Forward"][k]}
+                      </Button>
+                    ))}
+                    <Button
+                      icon={<Trash2 />}
+                      className="phone-delete"
+                      onClick={() => {
+                        setActionsOpen(false);
+                        void run(() => removeMessage());
+                      }}
+                    >
+                      {isTrash ? "Delete permanently" : "Move to Trash"}
+                    </Button>
+                  </div>
+                  <div className="phone-replies">
+                    {current && reactionBar(ref)}
+                  </div>
+                  <Menu.Root>
+                    <Menu.Trigger
+                      render={
+                        <Button variant="ghost" icon={<Ellipsis />}>
+                          More actions
+                        </Button>
+                      }
+                    />
+                    <Menu.Popup
+                      align="start"
+                      onClick={() => setActionsOpen(false)}
+                    >
+                      {messageActions(
+                        visible[index] ?? selected,
+                        selectedGeneration,
+                        false,
+                      )}
+                    </Menu.Popup>
+                  </Menu.Root>
+                </Sheet.Body>
+              </Sheet.Popup>
+            </Sheet.Root>
+            <IconButton name="Compose" onClick={compose}>
+              <SquarePen />
+            </IconButton>
+          </div>
+        )}
       </section>
     ),
   };
@@ -3352,80 +3660,7 @@ export function Workspace({
             >
               <Palette />
             </IconButton>
-            <Menu.Root>
-              <Menu.Trigger
-                render={
-                  <Button variant="ghost" aria-label="Account menu" size="sm">
-                    <Avatar size="md" name={session.email} />
-                  </Button>
-                }
-              />
-              <Menu.Popup align="end">
-                <Menu.Item disabled>{session.email}</Menu.Item>
-                <Menu.Item trail="?" onClick={() => setShortcuts(true)}>
-                  Keyboard shortcuts
-                </Menu.Item>
-                <Menu.Item
-                  icon={<Undo2 />}
-                  trail={navigator.platform.includes("Mac") ? "⌘Z" : "Ctrl+Z"}
-                  disabled={busy || !history.label}
-                  onClick={history.undo}
-                >
-                  {history.label
-                    ? "Undo " + history.label.toLowerCase()
-                    : "Undo"}
-                </Menu.Item>
-                {session.mailboxes
-                  .filter(
-                    (m) =>
-                      m.email !== session.email ||
-                      m.protocol !== session.protocol,
-                  )
-                  .map((m) => (
-                    <Menu.Item
-                      key={m.protocol + m.email}
-                      onClick={() => void navigate(() => switchMailbox(m))}
-                    >
-                      {m.email} · {m.protocol === "pop" ? "POP3" : "IMAP"}
-                    </Menu.Item>
-                  ))}
-                <Menu.Separator />
-                <Menu.Item
-                  icon={<UserRound />}
-                  onClick={() => void navigate(() => setSettings("user"))}
-                >
-                  User settings
-                </Menu.Item>
-                <Menu.Item
-                  icon={<Mailbox />}
-                  onClick={() => void navigate(() => setSettings("mailbox"))}
-                >
-                  Mailbox settings
-                </Menu.Item>
-                <Menu.Item
-                  icon={<Palette />}
-                  onClick={() => setSettings("appearance")}
-                >
-                  Appearance
-                </Menu.Item>
-
-                {session.admin && (
-                  <Menu.Item icon={<Settings />} onClick={openAdmin}>
-                    Server administration
-                  </Menu.Item>
-                )}
-                <Menu.Separator />
-                <Menu.Item icon={<SquarePen />} onClick={compose}>
-                  New message
-                </Menu.Item>
-                <Menu.Item
-                  icon={<LogOut />}
-                  onClick={() => void navigate(logout)}
-                >
-                  Sign out
-                </Menu.Item>
-              </Menu.Popup>
-            </Menu.Root>
+            {!phone && accountMenu}
           </div>
         </header>
         <main
@@ -3476,10 +3711,17 @@ export function Workspace({
           ) : (
             <>
               <Sheet.Root open={nav} side="left" onOpenChange={setNav}>
-                <Sheet.Popup size="sm" aria-label="Mailboxes">
+                <Sheet.Popup
+                  className="mailbox-sheet"
+                  size="sm"
+                  aria-label="Mailboxes"
+                >
                   {contents.nav}
                 </Sheet.Popup>
               </Sheet.Root>
+              {phone && !draft && (
+                <div aria-hidden className="phone-edge" {...edge} />
+              )}
               {contents.list}
               {contents.reader}
             </>

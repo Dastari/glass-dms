@@ -180,6 +180,14 @@ Turn on **Background notifications** for alerts from **all connected mailboxes**
 - Glass DMS generates its own VAPID key and encrypts it in the SQLCipher registry. Back up the registry and sync key. No separate notification server or provider API key is required. Allow outbound HTTPS to the browser’s push service (Google, Mozilla, Microsoft or Apple). The push service receives an encrypted payload with notification details, excluding message bodies and attachments.
 - Background checks require a separate encrypted grant for linked providers. This grant contains the linked credential or OAuth reference and is bound to the session and current mailbox link. It does not contain the Glass Mail sign-in password. Disable background notifications to remove the grant.
 
+### Phone controls and gestures
+
+On phones, the back arrow opens Mailboxes. Search, filtering and compose are at the bottom. Tap your avatar for settings, undo and sign-out. The installed app extends the background behind the status bar and uses device safe areas for the controls.
+
+- Swipe a message right to reveal Read or Unread. Swipe left for Flag and Trash. Swipe most of the way across to toggle read status or move directly to Trash. In Trash, permanent deletion still asks for confirmation. Swipe actions are off in Drafts and during selection.
+- Swipe right from the left edge to return to the message list or open Mailboxes. In the reader, the arrows step through messages. The reply button opens a sheet with Reply, Reply all, Forward and more actions.
+- In the composer, tap **Aa** for formatting. Swipe down on the title bar to dismiss and save a draft. Use the up arrow to send.
+
 On a touch device, scroll to the top of the message list and pull down until **Release to refresh** appears. Release to refresh the messages and folder counts. A shorter pull cancels.
 
 ### Cleanup and appearance

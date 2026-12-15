@@ -1,3 +1,5 @@
+import { useSwipe, usePhone } from "./MobileMail";
+import { X, ArrowUp } from "lucide-react";
 import type { Hold } from "./useUndoSend";
 import { AttachmentPreview, isPicture } from "./Attachment";
 import { AttachmentChip } from "glass-ux/ai";
@@ -396,6 +398,19 @@ export function Compose({
   function hasFiles(event: React.DragEvent) {
     return event.dataTransfer.types.includes("Files");
   }
+  const phone = usePhone();
+  const [formatting, setFormatting] = useState(false);
+  const [expanded, setExpanded] = useState(Boolean(initial.Cc || initial.Bcc));
+  const compactFields =
+    phone &&
+    !expanded &&
+    !draft.Cc &&
+    !draft.Bcc &&
+    !!sender &&
+    session.mailboxes.filter((m) => m.canSend).length === 1;
+  const dismissSwipe = useSwipe("y", (dy) => {
+    if (dy > 65 && !busy) void submit("save");
+  });
   return (
     <section
       className="reader compose"
@@ -437,21 +452,44 @@ export function Compose({
           Drop to attach
         </div>
       )}
-      <header>
+      <header {...(phone ? dismissSwipe : {})}>
+        {phone && (
+          <Button
+            variant="ghost"
+            aria-label="Dismiss"
+            icon={<X />}
+            disabled={busy}
+            onClick={() => void submit("save")}
+          />
+        )}
         <strong data-compose-title title={draft.Subject}>
           {draft.Subject.trim() ||
             (initial["In-Reply-To"] ? "Reply" : "New message")}
         </strong>
-        <Button
-          variant="ghost"
-          disabled={busy}
-          onClick={() => void submit("save")}
-        >
-          Dismiss
-        </Button>
+        {phone ? (
+          <Button
+            ref={sendButton}
+            variant="primary"
+            aria-label="Send"
+            disabled={busy || !sender}
+            icon={<ArrowUp />}
+            onClick={() => void submit("send")}
+          />
+        ) : (
+          <Button
+            variant="ghost"
+            disabled={busy}
+            onClick={() => void submit("save")}
+          >
+            Dismiss
+          </Button>
+        )}
       </header>
       <article>
-        <div className="compose-fields">
+        <div
+          className="compose-fields"
+          data-simple={compactFields || undefined}
+        >
           <div className="compose-field">
             <span>From</span>
             <Select
@@ -495,7 +533,18 @@ export function Compose({
               }}
             />
           </div>
-          {addressField("To")}
+          <div className="copy-line">
+            {addressField("To")}
+            {compactFields && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setExpanded(true)}
+              >
+                Cc/Bcc
+              </Button>
+            )}
+          </div>
           <div className="copy-line">
             {addressField("Cc")}
             {!draft.Bcc && (
@@ -531,7 +580,11 @@ export function Compose({
           aria-label="Message body"
           disabled={busy}
           placeholder="Write a message…"
-          className="compose-editor"
+          className={
+            phone && !formatting
+              ? "compose-editor simple-editor"
+              : "compose-editor"
+          }
           minHeight={60}
           resize={false}
           value={markdown}
@@ -599,16 +652,28 @@ export function Compose({
         </Notice>
       )}
       <footer>
-        <Button
-          ref={sendButton}
-          variant="primary"
-          className="mail-primary"
-          disabled={busy || !sender}
-          icon={<Send />}
-          onClick={() => void submit("send")}
-        >
-          Send
-        </Button>
+        {!phone && (
+          <Button
+            ref={sendButton}
+            variant="primary"
+            className="mail-primary"
+            disabled={busy || !sender}
+            icon={<Send />}
+            onClick={() => void submit("send")}
+          >
+            Send
+          </Button>
+        )}
+        {phone && (
+          <Button
+            variant="ghost"
+            aria-label="Formatting"
+            aria-pressed={formatting}
+            onClick={() => setFormatting(!formatting)}
+          >
+            Aa
+          </Button>
+        )}
         <input
           type="file"
           hidden

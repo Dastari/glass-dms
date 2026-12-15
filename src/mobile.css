@@ -1,0 +1,442 @@
+/* Leave the ambient canvas full bleed. Only interactive content is inset. */
+:root {
+  --mail-top: env(safe-area-inset-top, 0px);
+  --mail-bottom: env(safe-area-inset-bottom, 0px);
+  --mail-left: env(safe-area-inset-left, 0px);
+  --mail-right: env(safe-area-inset-right, 0px);
+}
+.mail-window {
+  padding: var(--mail-top) var(--mail-right) var(--mail-bottom) var(--mail-left);
+}
+@media (display-mode: standalone) {
+  :root[data-mode="light"] .mail-canvas::after {
+    content: "";
+    position: fixed;
+    inset: 0 0 auto;
+    height: var(--mail-top);
+    background: linear-gradient(#0008, #0006 75%, transparent);
+    pointer-events: none;
+  }
+}
+@media (max-width: 700px),
+  (max-width: 980px) and (pointer: coarse) and (max-height: 500px) {
+  .mail-window {
+    padding-top: calc(var(--mail-top) + 5px);
+    overflow: hidden;
+  }
+  .mail-top {
+    display: none;
+  }
+  .workspace {
+    position: relative;
+    display: flex;
+  }
+  .workspace .list,
+  .workspace .reader {
+    width: 100%;
+    border: 0;
+  }
+  .workspace .reader,
+  .workspace.reading .list {
+    display: none;
+  }
+  .workspace.reading .reader {
+    display: flex;
+  }
+  .phone-edge {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 16px;
+    touch-action: pan-y pinch-zoom;
+    z-index: 4;
+  }
+  .phone-nav,
+  .phone-reader-tools,
+  .phone-pill,
+  .phone-action-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex: none;
+  }
+  .phone-nav {
+    padding: 4px 16px;
+  }
+  .phone-nav > span {
+    flex: 1;
+  }
+  .phone-nav > button,
+  .phone-pill,
+  .phone-reader-tools > button,
+  .list .search-line > button,
+  .list .search > :first-child,
+  .compose > header > button {
+    background: color-mix(in srgb, var(--fg) 7%, var(--glass-fill-card));
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    color: var(--fg);
+    box-shadow: 0 2px 8px #00000009;
+    backdrop-filter: blur(18px);
+  }
+  .phone-nav button,
+  .phone-reader-tools button,
+  .mail-nav .nav-tools button,
+  .list .search-line > button,
+  .compose > header > button,
+  .list-actions button {
+    min-width: 44px;
+    min-height: 44px;
+    font-size: 1rem;
+  }
+  .phone-nav > button[aria-label="Account menu"] {
+    padding: 0;
+  }
+  .phone-nav > button:not([aria-label]) {
+    padding-inline: 16px;
+  }
+  .phone-pill {
+    gap: 0;
+    padding-inline: 3px;
+  }
+  .phone-pill button {
+    border-radius: 100%;
+  }
+  .mail-window :is(.phone-nav, .phone-reader-tools, .search-line) button svg {
+    width: 23px;
+    height: 23px;
+  }
+  .list .list-heading {
+    padding: 10px 16px 8px;
+  }
+  .list-heading h1 {
+    font-size: 2rem;
+    font-weight: 700;
+    letter-spacing: -0.045em;
+  }
+  .list .search-line,
+  .phone-reader-tools {
+    order: 10;
+    padding: 8px 16px;
+    flex: none;
+    gap: 10px;
+  }
+  .list .search > :first-child {
+    min-height: 44px;
+  }
+  .list .search input {
+    font-size: 17px;
+  }
+  .list .rows {
+    padding-inline: 0;
+    overscroll-behavior: contain;
+  }
+  .rows .mail-row {
+    padding: 10px 16px 10px 28px;
+    gap: 10px;
+    min-height: 104px;
+  }
+  .rows .mail-row:not([data-selected]) {
+    border-radius: 0;
+  }
+  .rows .mail-row:not([data-selected])::after {
+    left: calc(28px + 3rem);
+    right: 0;
+  }
+  .rows .mail-row.unseen:not([data-selected])::before {
+    left: 12px;
+    top: 1.6rem;
+  }
+  .rows .row-head {
+    font-size: 17px;
+    line-height: 22px;
+  }
+  .rows .row-head strong {
+    font-weight: 650;
+  }
+  .rows .mail-row .fa-list-row-meta {
+    font-size: 16px;
+    line-height: 20px;
+  }
+  .rows .mail-list-entry .mail-row-more {
+    right: 6px;
+  }
+  .rows[data-windowed] {
+    --mail-row-height: 6.75rem;
+  }
+  :root[data-density="compact"] .rows .mail-row {
+    min-height: 0;
+  }
+  .swipe-row {
+    position: relative;
+    overflow: hidden;
+    touch-action: pan-y pinch-zoom;
+  }
+  .swipe-options {
+    position: absolute;
+    inset-block: 0;
+    display: flex;
+    overflow: hidden;
+  }
+  .swipe-options button {
+    min-width: 0;
+    height: 100%;
+    flex: 1;
+    flex-direction: column;
+    gap: 4px;
+    border: 0;
+    border-radius: 0;
+    background: #1267c9;
+    color: white;
+    box-shadow: none;
+    font-size: 0.85rem;
+  }
+  .swipe-options button svg {
+    height: 22px;
+    width: 22px;
+  }
+  .swipe-options .swipe-flag {
+    background: #aa5700;
+  }
+  .swipe-options .swipe-trash {
+    background: #cf2939;
+  }
+  .swipe-options[data-armed] button {
+    font-weight: 700;
+    filter: brightness(1.12);
+  }
+  .mailbox-sheet[role="dialog"] {
+    width: 100%;
+    max-width: 100vw;
+    border-radius: 0;
+  }
+  .fa-dialog-side-viewport:has(.mailbox-sheet) {
+    padding: 0;
+  }
+  .mailbox-sheet .mail-nav {
+    padding: calc(var(--mail-top) + 4px) var(--mail-right) var(--mail-bottom)
+      var(--mail-left);
+  }
+  .mailbox-sheet .mail-nav > :not(nav) .fa-list-row {
+    background: transparent;
+    border-bottom: 0;
+  }
+  .mailbox-sheet .mail-nav > :not(nav) .fa-list-row::after {
+    display: none;
+  }
+  .mailbox-sheet .box-heading .current-mailbox {
+    font-size: 1.125rem;
+    color: var(--fg);
+  }
+  .list-heading:has(.mail-selection) {
+    flex-wrap: wrap;
+  }
+  .list-heading .mail-selection {
+    gap: 0;
+    max-width: 100%;
+  }
+  .list-heading:has(.mail-selection) h1 {
+    display: none;
+  }
+  .compose-fields[data-simple] > :is(:first-child, :nth-child(3)) {
+    display: none;
+  }
+  .simple-editor .fa-rich-text-toolbar {
+    display: none;
+  }
+  .compose-editor.simple-editor {
+    background: transparent;
+    box-shadow: none;
+    border: none;
+  }
+  .compose-editor.simple-editor .fa-rich-text-content {
+    padding-inline: 0;
+  }
+  .compose footer button {
+    min-height: 44px;
+  }
+  .compose > header > button[aria-label] svg {
+    color: inherit;
+  }
+  .phone-replies .quick-reactions {
+    position: static;
+    display: flex;
+    margin-block: 10px;
+  }
+  .phone-replies .quick-reactions button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .phone-replies .quick-reactions button:not(:last-child) {
+    display: inline-flex;
+  }
+  .login .login-appearance {
+    top: calc(var(--mail-top) + 1rem);
+    right: calc(var(--mail-right) + 1rem);
+  }
+  .login,
+  .splash {
+    padding: calc(var(--mail-top) + 68px) calc(var(--mail-right) + 16px)
+      calc(var(--mail-bottom) + 16px) calc(var(--mail-left) + 16px);
+  }
+  .mail-window {
+    height: var(--phone-height, 100dvh);
+    top: var(--phone-offset, 0px);
+  }
+  .mail-window:has(.compose) .reader.compose article {
+    overflow: auto;
+  }
+  .compose-fields {
+    min-height: 48px;
+  }
+  .reader.compose .compose-editor:not(.simple-editor) {
+    min-height: 12rem;
+  }
+  .mailbox-sheet nav {
+    padding: 8px 16px;
+  }
+  .mailbox-sheet .fa-list-row {
+    min-height: 48px;
+    border-radius: 0;
+    font-size: 17px;
+    background: var(--glass-fill-card);
+    border-bottom: 1px solid var(--line);
+  }
+  .mailbox-sheet .fa-list-row[data-selected] {
+    background: var(--accent-soft);
+  }
+  .mailbox-sheet .fa-list-row::after {
+    content: "›";
+    color: var(--quiet);
+    font-size: 22px;
+  }
+  .mailbox-sheet .box-heading {
+    margin: 10px 0 6px;
+  }
+  .mailbox-sheet .nav-title {
+    margin-block: 12px 4px;
+  }
+  .mailbox-sheet nav > :has(.fa-list-row) {
+    overflow: hidden;
+  }
+  .mailbox-sheet nav > :is(.nav-title, .box-heading) + * {
+    border-radius: var(--radius-surface) var(--radius-surface) 0 0;
+  }
+  .mailbox-sheet nav > :has(+ .nav-title, + .linked-tree, + .nav-empty) {
+    border-radius: 0 0 var(--radius-surface) var(--radius-surface);
+  }
+  .reader:not(.compose) article {
+    margin: 4px 0 0;
+    padding: 14px 0 0;
+    box-shadow: none;
+    border: 0;
+    border-radius: var(--radius-tile) var(--radius-tile) 0 0;
+  }
+  .reader:not(.compose)
+    article
+    > :is(.sender, h1, .body-text, .reaction-received) {
+    margin-inline: 16px;
+  }
+  .reader:not(.compose) article h1 {
+    font-size: 1.25rem;
+    margin-block: 12px;
+  }
+  .reader:not(.compose) article > iframe {
+    width: 100%;
+    border-radius: 0;
+  }
+  .reader .sender {
+    padding: 0 0 10px;
+    gap: 9px;
+  }
+  .reader .sender-line {
+    font-size: 17px;
+  }
+  .phone-reader-tools .phone-pill button {
+    min-width: 58px;
+  }
+  .phone-action-title strong {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .phone-action-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 12px;
+  }
+  .phone-action-grid button {
+    height: 76px;
+    flex-direction: column;
+    gap: 5px;
+    border-radius: var(--radius-tile);
+  }
+  .phone-action-grid .phone-delete {
+    color: var(--danger, #ef4444);
+  }
+  .reader.compose {
+    border-radius: var(--radius-surface) var(--radius-surface) 0 0;
+    background: var(--glass-fill-card);
+  }
+  .reader.compose > header {
+    touch-action: pan-x;
+    padding: 14px 12px 6px;
+  }
+  .reader.compose > header::before {
+    content: "";
+    position: absolute;
+    top: 5px;
+    left: calc(50% - 18px);
+    width: 36px;
+    height: 4px;
+    border-radius: 4px;
+    background: var(--line-strong);
+  }
+  .compose > header > button[aria-label="Send"] {
+    background: var(--accent);
+    color: var(--accent-fg);
+  }
+  .reader.compose article {
+    background: transparent;
+    padding: 8px 12px;
+    margin: 0;
+    border: 0;
+    box-shadow: none;
+  }
+  .compose-fields {
+    gap: 4px;
+  }
+  .compose-field {
+    grid-template-columns: 3.7rem minmax(0, 1fr);
+    font-size: 16px;
+  }
+  .compose-editor.fa-rich-text {
+    flex: 1 0 8rem;
+  }
+  .compose footer {
+    padding: 4px 12px;
+  }
+  @media (max-height: 500px) {
+    .list .list-heading {
+      padding-block: 0;
+    }
+    .list-heading h1 {
+      font-size: 1.25rem;
+    }
+    .phone-nav,
+    .list .search-line,
+    .phone-reader-tools {
+      padding-block: 2px;
+    }
+    .compose-editor.fa-rich-text {
+      flex-basis: 6rem;
+    }
+    .compose-fields {
+      min-height: 42px;
+    }
+    .reader.compose article {
+      overflow: auto;
+    }
+  }
+}

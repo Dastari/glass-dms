@@ -41,12 +41,30 @@ const Workspace = lazy(() =>
   import("./Workspace").then((m) => ({ default: m.Workspace })),
 );
 import "./style.css";
+import "./mobile.css";
 
 onlineManager.setOnline(navigator.onLine);
 const client = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
 });
 function App() {
+  useEffect(() => {
+    const meta = document.querySelector<HTMLMetaElement>(
+      'meta[name="theme-color"]',
+    );
+    if (!meta) return;
+    const root = document.documentElement;
+    const update = () => {
+      meta.content = getComputedStyle(root).backgroundColor;
+    };
+    const observer = new MutationObserver(update);
+    observer.observe(root, {
+      attributes: true,
+      attributeFilter: ["data-mode", "data-theme", "data-style", "style"],
+    });
+    update();
+    return () => observer.disconnect();
+  }, []);
   const session = useQuery({
     queryKey: ["session"],
     queryFn: async () => {
