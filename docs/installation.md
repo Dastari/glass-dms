@@ -62,4 +62,4 @@ The launcher fetches the requested tag from Dastari/glass-dms, checks its embedd
 
 ## Reproduce the checks
 
-Run `python3 scripts/check_install.py` in a disposable Docker environment with Git and OpenSSH. It uses a local signed fixture, builds from source and tests both profiles on random loopback ports. It exercises bootstrap login, key preservation, port conflicts, scope isolation and restart after interruption. It removes its own test volumes. Docker build caches and local image tags may remain.
+Run `python3 scripts/check_install.py` in a disposable Docker environment with Git and OpenSSH. It uses a local signed fixture, builds from source and tests both profiles on random loopback ports. It exercises bootstrap login, key preservation, port conflicts, scope isolation and restart after interruption. The native test also writes a message through IMAP, stops the server, archives the encrypted data, restores to new data and credential volumes, revokes sessions, and compares the folder, UID, flags and raw message. It removes its own test volumes. Docker build caches and local image tags may remain.

@@ -1,9 +1,12 @@
 """Exercise the installer on disposable projects. Never modify an existing project."""
 
+import imaplib
 import json
 import os
 import secrets
+import shutil
 import socket
+import ssl
 import subprocess
 import tempfile
 import urllib.request
@@ -36,6 +39,111 @@ def free_ports():
             for sock in sockets:
                 sock.close()
     raise RuntimeError("No free port range")
+
+
+def recovery(target, state):
+    """Restore the encrypted archive and separately saved key to new volumes."""
+    compose = target / "compose"
+    keys = target / "keys"
+    msg = (
+        b"From: admin@trial.test\r\nTo: admin@trial.test\r\n"
+        b"Subject: Recovery\r\nMessage-ID: <recovery@trial.test>\r\n\r\nSample body.\r\n"
+    )
+
+    def inspect(seed):
+        context = ssl.create_default_context(cafile=str(keys / "cert.pem"))
+        # The isolated listener uses a loopback IP and a certificate for mail.trial.test.
+        context.check_hostname = False
+        with imaplib.IMAP4_SSL(
+            "127.0.0.1", state["ports"]["IMAPS_PORT"], ssl_context=context, timeout=10
+        ) as client:
+            client.login(state["admin"], (keys / "password").read_text())
+            if seed:
+                assert client.create("Recovery")[0] == "OK"
+                assert (
+                    client.append("Recovery", r"(\Flagged \Seen)", None, msg)[0] == "OK"
+                )
+            assert client.select("Recovery")[1] == [b"1"]
+            flags = client.fetch("1", "(UID FLAGS)")[1][0]
+            assert b"UID 1 " in flags and b"\\Flagged" in flags and b"\\Seen" in flags
+            assert client.fetch("1", "(BODY.PEEK[])")[1][0][1] == msg
+
+    inspect(True)
+    run(compose, "down")
+    image = state["image"]
+    project = state["project"]
+    archive = subprocess.check_output(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "-v",
+            project + "_mail:/data:ro",
+            image,
+            "tar",
+            "-C",
+            "/data",
+            "-cf",
+            "-",
+            ".",
+        ]
+    )
+    assert msg not in archive
+    saved = target / "recovery-keys"
+    shutil.copytree(keys, saved)
+    overlay = target / "recovery.json"
+    overlay.write_text(
+        json.dumps(
+            {
+                "volumes": {
+                    k: {"name": project + "_restored_" + k}
+                    for k in ("mail", "credentials")
+                },
+                "services": {"provision": {"volumes": [str(saved) + ":/input:ro"]}},
+            }
+        )
+    )
+    restore = [compose, "-f", overlay]
+    try:
+        run(*restore, "run", "--rm", "--no-deps", "provision")
+        subprocess.run(
+            [
+                *restore,
+                "run",
+                "--rm",
+                "--no-deps",
+                "-T",
+                "webmail",
+                "tar",
+                "-C",
+                "/data",
+                "-xf",
+                "-",
+            ],
+            check=True,
+            input=archive,
+        )
+        for op in ("--verify-storage", "--revoke-sessions"):
+            run(*restore, "run", "--rm", "--no-deps", "webmail", "/app/glass-dms", op)
+        run(
+            *restore,
+            "up",
+            "--no-build",
+            "--wait",
+            "--wait-timeout",
+            "90",
+            "-d",
+            "webmail",
+        )
+        inspect(False)
+        print(
+            "Offline recovery to fresh volumes preserved IMAP folder, UID, flags and bytes",
+            flush=True,
+        )
+    finally:
+        run(*restore, "down", "--volumes")
 
 
 def check_install(parent, mode):
@@ -116,6 +224,8 @@ def check_install(parent, mode):
         key.write_bytes(original)
         run(INSTALL, target, "--resume")
         assert key.read_bytes() == original and (target / "installed").exists()
+        if mode == "native":
+            recovery(target, state)
         print(
             mode,
             "preflight, startup, isolation, key refusal and resume passed",
