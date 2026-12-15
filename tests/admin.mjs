@@ -33,7 +33,8 @@ try {
   await title("Account");
   await tab("App passwords").click();
   await button("New password").click();
-  await page.getByLabel("Device name").fill("Test phone");
+  const deviceName = "Test phone " + Date.now();
+  await page.getByLabel("Device name").fill(deviceName);
   assert.equal(
     await page
       .getByRole("switch", { name: "IMAP" })
@@ -41,7 +42,18 @@ try {
     "true",
   );
   assert.equal(await button("Generate password").isDisabled(), true);
-  await button("Cancel").click();
+  await page.getByLabel("Current Glass Mail password").fill(secret);
+  await button("Generate password").click();
+  await button("Copy password").waitFor();
+  await page
+    .getByRole("dialog", { name: deviceName })
+    .getByRole("button", { name: "Done" })
+    .click();
+  const deviceRow = page.getByText(deviceName, { exact: true }).first();
+  await deviceRow.click({ button: "right" });
+  await page.getByText("Revoke password", { exact: true }).first().click();
+  await button("Revoke").click();
+  await deviceRow.waitFor({ state: "hidden" });
   await button("Done").click();
   await title("Inbox");
   const panes = await page

@@ -131,10 +131,7 @@ function CreateDevice({
                   ))}
                 </div>
                 <Field label="Current Glass Mail password">
-                  <PasswordInput
-                    value={password}
-                    onValueChange={setPassword}
-                  />
+                  <PasswordInput value={password} onValueChange={setPassword} />
                 </Field>
                 {error && <div role="alert">{error}</div>}
               </>
@@ -197,67 +194,69 @@ export function AppPasswords({ owner }: { owner: string }) {
         <div role="alert">{problem || error?.message}</div>
       )}
       {data && (
-        <DataTable
-          id="app-passwords"
-          label="Mail devices"
-          rows={data.devices}
-          selectable={false}
-          getRowId={(d) => d.id}
-          columns={columns.columns([
-            columns.accessor("label", {
-              header: "Device",
-              cardRole: "title",
-              priority: 1,
-            }),
-            columns.accessor("email", { header: "Mailbox", priority: 1 }),
-            columns.accessor("protocols", {
-              header: "Services",
-              cell: (c) => c.getValue().split(",").join(", "),
-            }),
-            columns.accessor("lastUsed", {
-              header: "Last used",
-              cell: (c) =>
-                c.getValue()
-                  ? new Date(c.getValue()! * 1000).toLocaleString() +
-                    " · " +
-                    c.row.original.lastProtocol
-                  : "Never",
-            }),
-            columns.accessor("created", {
-              header: "Created",
-              cell: (c) => new Date(c.getValue() * 1000).toLocaleDateString(),
-            }),
-          ])}
-          actions={defineActions<Device>("device", [
-            {
-              id: "revoke",
-              group: "danger",
-              label: "Revoke password",
-              icon: IconTrash,
-              run: async ([device]) => {
-                if (
-                  !(await confirm({
-                    title: "Revoke access for " + device.label + "?",
-                    description: device.email,
-                    confirmLabel: "Revoke",
-                    tone: "danger",
-                  }))
-                )
-                  return;
-                try {
-                  await api("preferences", {
-                    action: "app-password-revoke",
-                    id: device.id,
-                  });
-                  setProblem("");
-                  await refetch();
-                } catch (e) {
-                  setProblem((e as Error).message);
-                }
+        <div style={{ height: "clamp(15rem, 42dvh, 30rem)" }}>
+          <DataTable
+            id="app-passwords"
+            label="Mail devices"
+            rows={data.devices}
+            selectable={false}
+            getRowId={(d) => d.id}
+            columns={columns.columns([
+              columns.accessor("label", {
+                header: "Device",
+                cardRole: "title",
+                priority: 1,
+              }),
+              columns.accessor("email", { header: "Mailbox", priority: 1 }),
+              columns.accessor("protocols", {
+                header: "Services",
+                cell: (c) => c.getValue().split(",").join(", "),
+              }),
+              columns.accessor("lastUsed", {
+                header: "Last used",
+                cell: (c) =>
+                  c.getValue()
+                    ? new Date(c.getValue()! * 1000).toLocaleString() +
+                      " · " +
+                      c.row.original.lastProtocol
+                    : "Never",
+              }),
+              columns.accessor("created", {
+                header: "Created",
+                cell: (c) => new Date(c.getValue() * 1000).toLocaleDateString(),
+              }),
+            ])}
+            actions={defineActions<Device>("device", [
+              {
+                id: "revoke",
+                group: "danger",
+                label: "Revoke password",
+                icon: IconTrash,
+                run: async ([device]) => {
+                  if (
+                    !(await confirm({
+                      title: "Revoke access for " + device.label + "?",
+                      description: device.email,
+                      confirmLabel: "Revoke",
+                      tone: "danger",
+                    }))
+                  )
+                    return;
+                  try {
+                    await api("preferences", {
+                      action: "app-password-revoke",
+                      id: device.id,
+                    });
+                    setProblem("");
+                    await refetch();
+                  } catch (e) {
+                    setProblem((e as Error).message);
+                  }
+                },
               },
-            },
-          ])}
-        />
+            ])}
+          />
+        </div>
       )}
       {adding && data && (
         <CreateDevice
