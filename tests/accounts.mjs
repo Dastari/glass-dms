@@ -52,6 +52,7 @@ const child = {
 };
 const summary = {
   setupComplete: false,
+  acme: { hostname: "mail.hosted.test", managed: true, provider: "off" },
   domains: [
     {
       id: "hosted.test",
@@ -210,6 +211,11 @@ await page.route("**/*", async (route) => {
     case "/api/admin": {
       const op = req.postDataJSON();
       if (op.action === "summary") return json(summary);
+      if (op.action === "dns-detect")
+        return json({
+          provider: "godaddy",
+          nameservers: ["ns1.domaincontrol.com"],
+        });
       if (op.action === "dns-preview")
         return json({
           zone: "test",
@@ -686,6 +692,9 @@ try {
     .first()
     .waitFor({ state: "hidden" });
   await activity.getByText(box, { exact: true }).first().waitFor();
+  await tab("Domain services").click();
+  await page.getByRole("button", { name: "Use GoDaddy" }).click();
+  await page.getByRole("button", { name: "Save settings" }).waitFor();
   await tab("DNS & DKIM").click();
   const logo = page.getByLabel("Logo URL", { exact: true });
   await logo.fill("https://user:pass@hosted.test/logo.svg");

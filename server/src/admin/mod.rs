@@ -3,6 +3,7 @@ use super::*;
 use reqwest::blocking::Client;
 mod cloudflare;
 mod delivery;
+mod domains;
 mod import;
 
 static CHANGE: Mutex<()> = Mutex::new(());
@@ -134,6 +135,14 @@ pub fn handle(app: &App, u: &User, d: Value, files: Vec<Upload>) -> Response {
                 "cloudflare" => (
                     502,
                     "Check your Cloudflare token, active zone and DNS permissions. Preview again before retrying. Some records may already have been created.",
+                ),
+                "dns lookup" => (
+                    502,
+                    "DNS lookup failed. Try again or select a provider manually.",
+                ),
+                "dns credential" => (
+                    400,
+                    "Save a token for the selected DNS provider before enabling it.",
                 ),
                 "dns sandbox" => (403, "DNS publication is disabled in the sandbox."),
                 "dns changed" => (

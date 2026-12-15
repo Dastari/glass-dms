@@ -94,6 +94,12 @@ interface Rule {
   else: string;
 }
 interface State {
+  acme?: {
+    hostname: string;
+    managed: boolean;
+    expires: string | null;
+    provider: string;
+  };
   setupComplete?: boolean;
   outbound?: boolean;
   sandbox?: boolean;
@@ -854,19 +860,153 @@ const providerFields = {
 
 type NativeProps = { state: State; refresh: () => Promise<void> };
 
+const dnsProviders = [
+  { value: "off", label: "Off" },
+  { value: "godaddy", label: "GoDaddy" },
+  { value: "cloudflare", label: "Cloudflare" },
+];
+function DomainServices({
+  state,
+  provider,
+  onChange,
+  busy,
+}: {
+  state: State;
+  provider: string;
+  onChange: (value: string) => void;
+  busy: boolean;
+}) {
+  const host = state.acme?.hostname || state.host;
+  const zones = state.domains.map((d) => d.name);
+  const [selection, setSelection] = useState("");
+  const zone =
+    selection ||
+    zones
+      .filter((z) => host === z || host.endsWith("." + z))
+      .sort((a, b) => b.length - a.length)[0] ||
+    zones[0];
+  const lookup = useQuery({
+    queryKey: ["admin", "dns-detect", zone],
+    enabled: !!zone,
+    staleTime: 300000,
+    retry: false,
+    queryFn: () =>
+      request<{ provider: string | null; nameservers: string[] }>(
+        "dns-detect",
+        { domain: zone },
+      ),
+  });
+  const match = dnsProviders.find((p) => p.value === lookup.data?.provider);
+  return (
+    <>
+      <strong>Mail certificate</strong>
+      <FactList
+        variant="rows"
+        facts={[
+          { label: "TLS hostname", value: host },
+          { label: "Expires", value: state.acme?.expires || "Unavailable" },
+        ]}
+      />
+      {!state.acme?.managed && (
+        <Notice>
+          Install the host renewal timer and enable the certificate mount to use
+          automatic renewal.
+        </Notice>
+      )}
+      {zone && (
+        <>
+          <Field label="Check DNS hosting">
+            <Select
+              options={options(zones)}
+              value={zone}
+              onValueChange={(v) => setSelection(v || "")}
+            />
+          </Field>
+          <div className="admin-actions">
+            {lookup.isPending ? (
+              <Spinner />
+            ) : (
+              <span>
+                {lookup.isError
+                  ? "DNS lookup failed"
+                  : match?.label || "Unknown DNS provider"}
+                {lookup.data?.nameservers.length
+                  ? " · " + lookup.data.nameservers.join(", ")
+                  : ""}
+              </span>
+            )}
+            {match &&
+              provider !== match.value &&
+              (host === zone || host.endsWith("." + zone)) && (
+                <Button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onChange(match.value)}
+                >
+                  Use {match.label}
+                </Button>
+              )}
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={lookup.isFetching}
+              onClick={() => void lookup.refetch()}
+            >
+              Check again
+            </Button>
+          </div>
+        </>
+      )}
+      <Field
+        label="Let’s Encrypt renewal"
+        hint={`Choose the DNS host for ${host}. Each renewal needs permission to update the challenge TXT record.`}
+      >
+        <Select
+          disabled={busy}
+          options={dnsProviders}
+          value={provider}
+          onValueChange={(v) => onChange(v || "off")}
+        />
+      </Field>
+      <Notice>
+        Save a{" "}
+        <a
+          href="https://developer.godaddy.com/keys"
+          target="_blank"
+          rel="noreferrer"
+        >
+          GoDaddy personal access token
+        </a>{" "}
+        with DNS access or a{" "}
+        <a
+          href="https://dash.cloudflare.com/profile/api-tokens"
+          target="_blank"
+          rel="noreferrer"
+        >
+          Cloudflare token
+        </a>{" "}
+        with Zone Read and DNS Edit for the relevant zones. DNS &amp; DKIM also
+        uses this Cloudflare token.
+      </Notice>
+    </>
+  );
+}
 function NativeSettings({
   state,
   refresh,
   fields,
   hosts = false,
+  acme = false,
   oauth = false,
 }: NativeProps & {
   fields: Record<string, string>;
   hosts?: boolean;
+  acme?: boolean;
   oauth?: boolean;
 }) {
   const cache = useQueryClient();
   const [changes, setChanges] = useState<Record<string, SecretValue>>({}),
+    [provider, setProvider] = useState<string>(),
     [approved, setApproved] = useState<string[]>(),
     [redirect, setRedirect] = useState<string>(),
     [busy, setBusy] = useState(false),
@@ -874,6 +1014,7 @@ function NativeSettings({
   const values: Record<string, string | null> = {};
   const managed = [
     ...Object.keys(fields),
+    ...(acme ? ["ACME_PROVIDER"] : []),
     ...(hosts ? ["IMPORT_HOSTS"] : []),
     ...(oauth ? ["OAUTH_REDIRECT_URI"] : []),
   ];
@@ -885,6 +1026,7 @@ function NativeSettings({
     const patch = secretPatch(change);
     if (patch !== undefined) values[name] = patch ?? "";
   }
+  if (provider !== undefined) values.ACME_PROVIDER = provider;
   if (approved) values.IMPORT_HOSTS = approved.join(",");
   if (
     oauth &&
@@ -918,6 +1060,7 @@ function NativeSettings({
           : values,
       });
       setChanges({});
+      setProvider(undefined);
       setApproved(undefined);
       setRedirect(undefined);
       await refresh();
@@ -942,6 +1085,14 @@ function NativeSettings({
         void save();
       }}
     >
+      {acme && (
+        <DomainServices
+          state={state}
+          provider={provider ?? (state.acme?.provider || "off")}
+          onChange={setProvider}
+          busy={busy}
+        />
+      )}
       {oauth && (
         <Field
           label="Redirect URI"
@@ -1139,21 +1290,14 @@ function Cloudflare({
         {scope === "hosting" ? "Mail hosting" : "Sender verification"}
       </strong>
       {scope === "hosting" && (
-        <>
-          <Notice>
-            Use a token with Zone Read and DNS Edit limited to the domains you
-            manage. You can also publish the records manually.
-          </Notice>
-          <NativeSettings
-            state={state}
-            refresh={refresh}
-            fields={{ CLOUDFLARE_API_TOKEN: "Cloudflare API token" }}
-          />
-        </>
+        <Notice>
+          Manage your Cloudflare token in Domain services. You can also publish
+          the records manually.
+        </Notice>
       )}
       {!state.credentials?.CLOUDFLARE_API_TOKEN && scope === "smtp2go" && (
         <Notice>
-          Save a Cloudflare token in DNS &amp; DKIM to automate verification.
+          Save a Cloudflare token in Domain services to automate verification.
         </Notice>
       )}
       <Button
@@ -2019,6 +2163,24 @@ export default function Admin({
           value: "import",
           icon: <FileDown />,
           content: <Import state={state} session={session} />,
+        },
+        {
+          label: "Domain services",
+          value: "domain-services",
+          icon: <Globe />,
+          layout: "wide",
+          content: (
+            <NativeSettings
+              key="domain-services"
+              state={state}
+              refresh={refresh}
+              fields={{
+                GODADDY_PAT: "GoDaddy personal access token",
+                CLOUDFLARE_API_TOKEN: "Cloudflare API token",
+              }}
+              acme
+            />
+          ),
         },
         {
           label: "DNS & DKIM",

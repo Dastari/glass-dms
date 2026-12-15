@@ -1,0 +1,10 @@
+MAIL_NAME=mail.example.org
+DNS_ZONE=example.org
+DNS_PROVIDER=godaddy
+ACME_EMAIL=postmaster@example.org
+CERTBOT_DIR=/var/lib/glass-dms-acme/letsencrypt
+# Optional existing docker-mailserver container using this Certbot directory.
+LEGACY_CONTAINER=
+
+# Read encrypted Domain services settings from this running container.
+GLASS_CONTAINER=glass-dms-webmail-1

@@ -10,7 +10,11 @@ pub type Socket = TlsStream<TcpStream>;
 pub type Imap = imap::Session<Socket>;
 
 pub fn tls(port: &str, default: u16) -> Result<Socket> {
-    let host = host();
+    let host = if engine::enabled() {
+        env::var("GLASS_TLS_SERVER_NAME").unwrap_or_else(|_| host())
+    } else {
+        host()
+    };
     let port = env::var(port)
         .ok()
         .map(|s| s.parse())

@@ -45,6 +45,7 @@ def main():
     admin("alias-add", id=session["email"], address="ops@glass.test")
     admin("alias-remove", id=session["email"], alias="ops@glass.test")
     keys = [
+        "GODADDY_PAT",
         "CLOUDFLARE_API_TOKEN",
         "SMTP2GO_API_KEY",
         "SMTP2GO_USERNAME",
@@ -67,6 +68,9 @@ def main():
         state["credentials"][key] and secrets_by_name[key] not in json.dumps(state)
         for key in keys
     )
+    for provider in ("godaddy", "cloudflare", "off"):
+        admin("settings-save", values={"ACME_PROVIDER": provider})
+        assert admin("summary")["acme"]["provider"] == provider
     admin("settings-save", values={**{key: "" for key in keys}, "IMPORT_HOSTS": None})
     assert not any(admin("summary")["credentials"].values())
     admin(

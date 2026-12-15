@@ -237,6 +237,14 @@ pub fn apply(app: &App, u: &User, d: &Value, files: Vec<Upload>) -> Result<Value
     let op = field(d, "action");
     let name = field(d, "domain").trim().to_ascii_lowercase();
     match op {
+        "dns-detect" => {
+            ensure!(
+                db.prepare("SELECT 1 FROM domains WHERE name=?")?
+                    .exists([&name])?,
+                "unknown domain"
+            );
+            return domains::detect(&name);
+        }
         "setup-complete" => {
             db.execute(
                 "INSERT OR REPLACE INTO settings VALUES('setup-complete','1')",
@@ -373,6 +381,7 @@ pub fn apply(app: &App, u: &User, d: &Value, files: Vec<Upload>) -> Result<Value
             }
             let rule = json!({"match":{},"else":"Incoming SMTP"});
             return Ok(json!({
+               "acme":domains::status(),
                "setupComplete":db.prepare("SELECT 1 FROM settings WHERE key='setup-complete'")?.exists([])?,"outbound":engine::outbound::enabled(),"host":host(),
                "domains":domains,"users":users(&db,&roles)?,"accounts":accounts,"keys":keys,
                "auth":{"spfFromVerify":rule,"dkimVerify":rule,"dmarcVerify":rule},
@@ -383,6 +392,7 @@ pub fn apply(app: &App, u: &User, d: &Value, files: Vec<Upload>) -> Result<Value
                "importHosts":config::get("IMPORT_HOSTS")?.split(',').map(str::trim).filter(|s|!s.is_empty()).collect::<Vec<_>>(),
                "oauthRedirect":config::get("OAUTH_REDIRECT_URI")?,
                "credentials":{
+                   "GODADDY_PAT":configured("GODADDY_PAT"),
                    "CLOUDFLARE_API_TOKEN":configured("CLOUDFLARE_API_TOKEN"),
                    "GOOGLE_CLIENT_ID":configured("GOOGLE_CLIENT_ID"),
                    "GOOGLE_CLIENT_SECRET":configured("GOOGLE_CLIENT_SECRET"),

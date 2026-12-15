@@ -1,0 +1,12 @@
+[Unit]
+Description=Renew Glass DMS mail TLS using DNS-01
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+ConditionPathExists=/etc/glass-dms-acme/config
+
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=40min
+ExecStart=/usr/local/lib/glass-dms-acme/renew.sh

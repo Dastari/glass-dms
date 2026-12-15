@@ -134,6 +134,8 @@ def main():
         "-f",
         "compose.native.yaml",
     )
+    if (directory / "acme").exists():
+        compose += ("-f", "compose.acme.yaml")
     container = run(*compose, "ps", "-q", "webmail")
     if not container:
         raise RuntimeError("Start the native deployment first")

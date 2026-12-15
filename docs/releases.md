@@ -39,3 +39,7 @@ python3 scripts/release.py rollback --project glass-dms
 ```
 
 This also pauses updates. Retain the previous local image and `.releases` directory. Check the running image, logs, data compatibility and mail flow before removing the project's `paused` file. If the old binary cannot read the store, stop the service and follow [storage recovery](../STORAGE.md). Preserve any newly received mail before restoring a backup. For a disposable local smoke test, build `glass-dms:local` and run `python3 tests/release.py`.
+
+## Managed TLS
+
+After enabling [automatic certificates](certificates.md), create an empty file at `.releases/<project>/acme` in the deployment checkout. The release helper then includes compose.acme.yaml for updates and rollback. Preserve that marker and the host timer configuration across releases. Remove the marker before reverting to static certificates.

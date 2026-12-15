@@ -4,6 +4,8 @@ use super::*;
 use openssl::symm::{Cipher, decrypt_aead, encrypt_aead};
 
 const NAMES: &[&str] = &[
+    "ACME_PROVIDER",
+    "GODADDY_PAT",
     "CLOUDFLARE_API_TOKEN",
     "TYPESAFE_API_KEY",
     "OPENAI_API_KEY",
@@ -174,7 +176,18 @@ pub fn save(db: &Connection, values: &Value) -> Result<()> {
                 ensure!(!sandbox() || raw == "0", "sandbox");
                 raw.into()
             }
-            "TYPESAFE_API_KEY" | "OPENAI_API_KEY" | "SMTP2GO_API_KEY" => {
+            "ACME_PROVIDER" => {
+                ensure!(
+                    matches!(raw, "godaddy" | "cloudflare" | "off"),
+                    "invalid setting"
+                );
+                raw.into()
+            }
+            "CLOUDFLARE_API_TOKEN"
+            | "GODADDY_PAT"
+            | "TYPESAFE_API_KEY"
+            | "OPENAI_API_KEY"
+            | "SMTP2GO_API_KEY" => {
                 ensure!(raw.bytes().all(|c| c.is_ascii_graphic()), "invalid setting");
                 raw.into()
             }
@@ -189,7 +202,57 @@ pub fn save(db: &Connection, values: &Value) -> Result<()> {
             params![name, sealed],
         )?;
     }
+    if let Some(provider) = read(&tx, "ACME_PROVIDER")?
+        && provider != "off"
+    {
+        let name = provider_field(&provider)?;
+        ensure!(
+            read(&tx, name)?.is_some_and(|v| !v.is_empty()),
+            "dns credential"
+        );
+    }
     tx.commit()?;
+    Ok(())
+}
+
+fn provider_field(provider: &str) -> Result<&'static str> {
+    match provider {
+        "godaddy" => Ok("GODADDY_PAT"),
+        "cloudflare" => Ok("CLOUDFLARE_API_TOKEN"),
+        _ => bail!("invalid setting"),
+    }
+}
+
+// Host-side Certbot bridge. Never reachable through an HTTP action.
+pub fn acme_bridge(import: bool) -> Result<()> {
+    use std::io::{IsTerminal, Read, Write};
+    ensure!(engine::enabled());
+    let db = engine::store()?;
+    if import {
+        ensure!(!std::io::stdin().is_terminal());
+        let mut token = String::new();
+        std::io::stdin().take(4098).read_to_string(&mut token)?;
+        ensure!(!token.trim().is_empty() && token.len() <= 4097);
+        return save(
+            &db,
+            &json!({"ACME_PROVIDER":"godaddy","GODADDY_PAT":token.trim()}),
+        );
+    }
+    ensure!(!std::io::stdout().is_terminal(), "use a private pipe");
+    let tx = db.unchecked_transaction()?;
+    let provider = read(&tx, "ACME_PROVIDER")?.unwrap_or_else(|| "off".into());
+    if provider == "off" {
+        return Ok(());
+    }
+    let token = read(&tx, provider_field(&provider)?)?
+        .filter(|v| !v.is_empty())
+        .context("dns credential")?;
+    let prefix = if provider == "cloudflare" {
+        "dns_cloudflare_api_token = "
+    } else {
+        ""
+    };
+    writeln!(std::io::stdout(), "{provider}\n{prefix}{token}")?;
     Ok(())
 }
 
@@ -207,6 +270,22 @@ mod tests {
         assert!(open(b"setting/one", &blob[..10]).is_err());
         Ok(())
     }
+    #[test]
+    fn renewal_cannot_lose_its_active_credential() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        assert!(save(&db, &json!({"ACME_PROVIDER":"godaddy"})).is_err());
+        save(
+            &db,
+            &json!({"ACME_PROVIDER":"godaddy","GODADDY_PAT":"example"}),
+        )?;
+        assert!(save(&db, &json!({"GODADDY_PAT":null})).is_err());
+        assert!(save(&db, &json!({"ACME_PROVIDER":"cloudflare","GODADDY_PAT":""})).is_err());
+        assert_eq!(read(&db, "GODADDY_PAT")?.as_deref(), Some("example"));
+        save(&db, &json!({"ACME_PROVIDER":"off","GODADDY_PAT":null}))?;
+        assert_eq!(read(&db, "GODADDY_PAT")?, None);
+        Ok(())
+    }
+
     #[test]
     fn overrides_are_atomic_and_distinguish_clear_from_inherit() -> Result<()> {
         let db = Connection::open_in_memory()?;

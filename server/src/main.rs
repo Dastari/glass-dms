@@ -556,6 +556,11 @@ async fn handler(
 #[tokio::main]
 async fn main() -> Result<()> {
     std::fs::create_dir_all(std::path::Path::new(&path()).parent().unwrap())?;
+    match env::args().nth(1).as_deref() {
+        Some("--acme-export") => return config::acme_bridge(false),
+        Some("--acme-import-godaddy") => return config::acme_bridge(true),
+        _ => {}
+    }
     let schema = graph::schema();
     if env::args().any(|a| a == "--schema") {
         print!("{}", schema.sdl());

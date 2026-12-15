@@ -20,3 +20,6 @@ server/target/
 *.eml
 
 .venv/
+
+deploy/acme/config
+deploy/acme/provider

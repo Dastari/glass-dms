@@ -2,6 +2,7 @@ mod discovery;
 pub mod ownership;
 pub mod pull;
 mod sts;
+mod tls;
 mod upgrade;
 mod verify;
 use super::*;
@@ -302,10 +303,7 @@ pub fn start() -> Result<()> {
             0,
         )?;
     }
-    let tls = TlsAcceptor::new(Identity::from_pkcs8(
-        &std::fs::read(env::var("GLASS_TLS_CERT")?)?,
-        &std::fs::read(env::var("GLASS_TLS_KEY")?)?,
-    )?)?;
+    let tls = tls::start()?;
     routing::start();
     let slots = Arc::new(tokio::sync::Semaphore::new(96));
     for port in [10993, 10995, 10465, 10587, 10025, 10443, 10143, 10110] {
@@ -317,7 +315,7 @@ pub fn start() -> Result<()> {
                 let Ok(permit) = slots.clone().try_acquire_owned() else {
                     continue;
                 };
-                let tls = tls.clone();
+                let tls = tls.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 thread::spawn(move || {
                     let _permit = permit;
                     let _ = serve(stream, port, tls);

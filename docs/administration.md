@@ -24,9 +24,11 @@ An alias must be unused and on an enabled domain granted to the recipient's owne
 
 ## DNS and Cloudflare
 
+**Domain services** detects the DNS host and manages encrypted GoDaddy and Cloudflare credentials for [automatic mail certificates](certificates.md).
+
 **DNS & DKIM** shows the generated records for manual publication. Make sure the mail host has working address records and trusted TLS. DNS publication does not create a certificate, configure reverse DNS, set up a proxy or open ports.
 
-For optional automation, create a Cloudflare API token limited to the required active zones with **Zone Read** and **DNS Edit**. Save it in **DNS & DKIM**. The browser only receives the configured status after saving. The server uses the [zone lookup](https://developers.cloudflare.com/api/zones/methods/list/), [record listing](https://developers.cloudflare.com/api/dns/records/methods/list/) and [record creation](https://developers.cloudflare.com/api/dns/records/methods/create/) APIs. Use an exact zone name. Delegated subdomains managed solely in a parent zone require manual setup.
+For optional automation, create a Cloudflare API token limited to the required active zones with **Zone Read** and **DNS Edit**. Save it in **Domain services**. The browser only receives the configured status after saving. The server uses the [zone lookup](https://developers.cloudflare.com/api/zones/methods/list/), [record listing](https://developers.cloudflare.com/api/dns/records/methods/list/) and [record creation](https://developers.cloudflare.com/api/dns/records/methods/create/) APIs. Use an exact zone name. Delegated subdomains managed solely in a parent zone require manual setup.
 
 - **DNS & DKIM → Preview Cloudflare changes** covers MX, SPF, DKIM, monitoring-only DMARC, SRV and discovery CNAME records. Publishing MX can redirect incoming mail immediately.
 - **Delivery → Check status → Preview Cloudflare changes** covers the sender verification CNAMEs returned by SMTP2GO. This flow does not publish MX.

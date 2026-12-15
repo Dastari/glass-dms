@@ -1,0 +1,10 @@
+# Layer after compose.native.yaml once a production certificate has been issued.
+services:
+  webmail:
+    environment:
+      GLASS_TLS_CERT: /run/glass-tls/current/cert.pem
+      GLASS_TLS_KEY: /run/glass-tls/current/key.pem
+      GLASS_TLS_SERVER_NAME: ${TLS_HOSTNAME:-${MAIL_HOST}}
+      MAIL_CERT_SHA256: ""
+    volumes:
+      - /var/lib/glass-dms-acme/published:/run/glass-tls:ro
