@@ -9,7 +9,8 @@ import { FileDrop } from "glass-ux/file-drop";
 import { Notice } from "glass-ux/notice";
 import { confirm } from "glass-ux/alert-dialog";
 import { toast } from "glass-ux/toast";
-import { api } from "./api";
+import { api, type Session } from "./api";
+import "./admin.css";
 import { SenderAvatar } from "./SenderAvatar";
 
 function httpsUrl(value: string) {
@@ -74,29 +75,48 @@ export function BimiRecord({ domain }: { domain: string }) {
   );
 }
 
-export function BrandSettings() {
+export function BrandSettings({ session }: { session: Session }) {
+  const targetMailbox = {
+    mailboxEmail: session.email,
+    mailboxProtocol: session.protocol,
+  };
+  const key = [
+    "sender-logos",
+    session.identity,
+    session.email,
+    session.protocol,
+  ];
   const cache = useQueryClient();
   const [domain, setDomain] = useState("");
   const [file, setFile] = useState<File>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const pins = useQuery({
-    queryKey: ["admin", "brands"],
-    queryFn: () => api<string[]>("admin", { action: "brand-list" }),
+    queryKey: [...key, "list"],
+    queryFn: () =>
+      api<string[]>("mailbox-settings", {
+        ...targetMailbox,
+        action: "brand-list",
+      }),
   });
   const name = domain.trim().toLowerCase();
   const exists = !!pins.data?.includes(name);
   const preview = useQuery({
-    queryKey: ["admin", "brand", name],
+    queryKey: [...key, "preview", name],
     enabled: exists,
-    queryFn: () => api<string>("admin", { action: "brand-get", domain: name }),
+    queryFn: () =>
+      api<string | null>("mailbox-settings", {
+        ...targetMailbox,
+        action: "brand-get",
+        domain: name,
+      }),
   });
   async function change(target: string, upload?: File) {
     if (
       !upload &&
       !(await confirm({
         title: `Remove the logo for ${target}?`,
-        description: "All messages from this domain will use initials again.",
+        description: `Messages from this domain in ${session.email} will use initials again.`,
         tone: "danger",
         confirmLabel: "Remove logo",
       }))
@@ -108,13 +128,15 @@ export function BrandSettings() {
       data.append("action", upload ? "brand-set" : "brand-remove");
       data.append("domain", target);
       if (upload) data.append("files", upload);
-      await api("admin", data);
+      for (const [field, value] of Object.entries(targetMailbox))
+        data.append(field, value);
+      await api("mailbox-settings", data);
       setFile(undefined);
       setError("");
       await Promise.all(
         [
-          ["admin", "brands"],
-          ["admin", "brand", target],
+          [...key, "list"],
+          [...key, "preview", target],
           ["messages"],
           ["message"],
         ].map((queryKey) => cache.invalidateQueries({ queryKey })),
@@ -129,10 +151,9 @@ export function BrandSettings() {
   return (
     <div className="admin-stack">
       <Notice>
-        Approve a logo for an exact sender domain. Use a PNG copy of its BIMI
-        logo after verifying the brand. Glass Mail only shows it on
-        authenticated deliveries to hosted mailboxes. No remote images are
-        fetched.
+        Logos apply only to authenticated messages in{" "}
+        <strong>{session.email}</strong>. Verify the sender’s domain and logo
+        before uploading. Glass Mail stores the image locally.
       </Notice>
       <Field label="Sender domain">
         <DomainInput

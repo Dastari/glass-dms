@@ -276,17 +276,6 @@ pub fn apply(app: &App, u: &User, d: &Value, files: Vec<Upload>) -> Result<Value
             });
         }
         "activity" => return crate::activity::dashboard(&db, d),
-        "brand-list" => return brand::list(&db),
-        "brand-get" => return brand::get(&db, &name),
-        "brand-set" | "brand-remove" => {
-            ensure!(valid_domain(&name), "invalid domain");
-            if op == "brand-set" {
-                brand::pin(&db, &name, &files)?;
-            } else {
-                db.execute("DELETE FROM sender_logos WHERE domain=?", [&name])?;
-            }
-            return Ok(json!({"ok":true}));
-        }
         _ => {}
     }
     let email = field(d, "address").trim().to_ascii_lowercase();

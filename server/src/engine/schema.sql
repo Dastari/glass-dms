@@ -114,7 +114,9 @@ CREATE TABLE IF NOT EXISTS authenticated_senders(
  letter INTEGER PRIMARY KEY REFERENCES letters(id) ON DELETE CASCADE,
  domain TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS sender_logos(domain TEXT PRIMARY KEY,png BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS mailbox_sender_logos(
+ email TEXT NOT NULL REFERENCES accounts(email) ON DELETE CASCADE,
+ domain TEXT NOT NULL, png BLOB NOT NULL, PRIMARY KEY(email,domain));
 
 -- Empty mailbox is the login-wide block list. The physical mailbox key is
 -- independent of credentials and distinct for external IMAP and POP.

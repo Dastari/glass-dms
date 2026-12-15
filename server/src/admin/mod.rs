@@ -98,10 +98,7 @@ pub fn handle(app: &App, u: &User, d: Value, files: Vec<Upload>) -> Response {
     let action = field(&d, "action");
     match apply(app, u, &d, files) {
         Ok(v) => {
-            if !matches!(
-                action,
-                "summary" | "queue" | "activity" | "brand-list" | "brand-get"
-            ) {
+            if !matches!(action, "summary" | "queue" | "activity") {
                 engine::record(&u.email, "Administration", action);
                 eprintln!("Admin {} completed {}", u.email, action);
             }
@@ -165,10 +162,6 @@ pub fn handle(app: &App, u: &User, d: Value, files: Vec<Upload>) -> Response {
                 "invalid password" => (
                     400,
                     "Use at least 12 characters without control characters.",
-                ),
-                "invalid logo" => (
-                    400,
-                    "Choose a square, static PNG, 16–128 pixels and up to 64 KiB.",
                 ),
                 "invalid domain" => (400, "Enter a valid domain name."),
                 "duplicate domain" => (409, "This domain is already configured."),

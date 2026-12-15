@@ -38,6 +38,7 @@ pub fn file() -> String {
 // opening any listeners. Existing ciphertext must authenticate on startup.
 fn protect_settings(db: &Connection) -> Result<()> {
     let tx = db.unchecked_transaction()?;
+    brand::migrate(&tx)?;
     let rows = tx
         .prepare("SELECT name,dkim FROM domains")?
         .query_map([], |r| {

@@ -168,6 +168,9 @@ pub fn handle(user: &User, input: &Value, files: Vec<Upload>) -> Result<Response
         return Ok(error(401, "Reconnect this mailbox."));
     }
     let result = match field(input, "action") {
+        "brand-list" | "brand-get" | "brand-set" | "brand-remove" if user.protocol == "imap" => {
+            brand::settings(&user.email, input, &files)
+        }
         "folders" if files.is_empty() => {
             let db = engine::store()?;
             let names = db
@@ -191,6 +194,11 @@ pub fn handle(user: &User, input: &Value, files: Vec<Upload>) -> Result<Response
     Ok(match result {
         Ok(value) => Json(value).into_response(),
         Err(e) => match e.to_string().as_str() {
+            "invalid logo" => error(
+                400,
+                "Choose a square, static PNG, 16–128 pixels and up to 64 KiB.",
+            ),
+            "invalid domain" => error(400, "Enter a valid sender domain."),
             "files" => error(
                 400,
                 "Choose valid EML or mbox files with up to 1,000 messages in total.",

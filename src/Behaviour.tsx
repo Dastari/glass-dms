@@ -11,6 +11,7 @@ import { Checkbox } from "glass-ux/checkbox";
 import { SearchField } from "glass-ux/input";
 import {
   IconDatabase,
+  IconImage,
   IconGitBranch,
   IconBan,
   IconFilter,
@@ -25,6 +26,7 @@ import { defineActions } from "glass-ux/actions";
 import { api, type Session } from "./api";
 import { FactList } from "glass-ux/fact-list";
 import { formatBytes } from "glass-ux/byte-size-field";
+import { BrandSettings } from "./BrandSettings";
 import SafeSenders from "./SafeSenders";
 import { MailRules, type RuleSet } from "./Rules";
 import "./behaviour.css";
@@ -453,6 +455,16 @@ export function behaviourSections(session: Session): SettingsSection[] {
       icon: <IconBan />,
       content: <BlockedPanel session={session} />,
     },
+    ...(!session.remote && session.protocol === "imap"
+      ? [
+          {
+            value: "brands",
+            label: "Sender logos",
+            icon: <IconImage />,
+            content: <BrandSettings key={session.email} session={session} />,
+          },
+        ]
+      : []),
     {
       value: "usage",
       label: "Storage",

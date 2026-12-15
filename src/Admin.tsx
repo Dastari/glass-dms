@@ -38,7 +38,6 @@ import { IconPower, IconTrash, IconActivity, IconKey } from "glass-ux/icons";
 import { toast } from "glass-ux/toast";
 import {
   Globe,
-  Image,
   Users,
   ShieldCheck,
   Server,
@@ -55,7 +54,7 @@ import {
 import { api, type Session } from "./api";
 import { Activity } from "./Activity";
 
-import { BrandSettings, BimiRecord } from "./BrandSettings";
+import { BimiRecord } from "./BrandSettings";
 import "./admin.css";
 
 interface Domain {
@@ -2347,13 +2346,6 @@ export default function Admin({
             layout: "fill" as const,
             icon: <IconActivity />,
             content: <Activity identity={session.identity} />,
-          },
-          {
-            label: "Sender logos",
-            value: "brands",
-            icon: <Image />,
-            layout: "wide" as const,
-            content: <BrandSettings />,
           },
           {
             label: "Mailbox OAuth",

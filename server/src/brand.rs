@@ -30,33 +30,68 @@ fn raster(raw: &[u8]) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub fn pin(db: &Connection, domain: &str, uploads: &[Upload]) -> Result<()> {
+// Copy previous server-wide approvals once, inside the startup transaction.
+pub fn migrate(tx: &rusqlite::Transaction<'_>) -> Result<()> {
+    if tx.table_exists(None, "sender_logos")? {
+        tx.execute_batch(
+            "INSERT OR IGNORE INTO mailbox_sender_logos(email,domain,png)
+            SELECT a.email,s.domain,s.png FROM accounts a CROSS JOIN sender_logos s;
+            DROP TABLE sender_logos;",
+        )?;
+    }
+    Ok(())
+}
+
+pub fn settings(email: &str, input: &Value, uploads: &[Upload]) -> Result<Value> {
+    let db = engine::store()?;
+    let action = field(input, "action");
+    if action == "brand-list" {
+        return list(&db, email);
+    }
+    let domain = field(input, "domain").trim().to_ascii_lowercase();
+    ensure!(admin::valid_domain(&domain), "invalid domain");
+    match action {
+        "brand-get" => return get(&db, email, &domain),
+        "brand-set" => pin(&db, email, &domain, uploads)?,
+        "brand-remove" => {
+            db.execute(
+                "DELETE FROM mailbox_sender_logos WHERE email=? AND domain=?",
+                params![email, domain],
+            )?;
+        }
+        _ => bail!("invalid logo"),
+    }
+    Ok(json!({"ok":true}))
+}
+
+fn pin(db: &Connection, email: &str, domain: &str, uploads: &[Upload]) -> Result<()> {
     let [upload] = uploads else {
         bail!("invalid logo")
     };
     let png = raster(&upload.bytes).map_err(|_| anyhow::anyhow!("invalid logo"))?;
     db.execute(
-        "INSERT OR REPLACE INTO sender_logos(domain,png) VALUES(?,?)",
-        params![domain, png],
+        "INSERT OR REPLACE INTO mailbox_sender_logos(email,domain,png) VALUES(?,?,?)",
+        params![email, domain, png],
     )?;
     Ok(())
 }
 
-pub fn get(db: &Connection, domain: &str) -> Result<Value> {
+fn get(db: &Connection, email: &str, domain: &str) -> Result<Value> {
     let png = db
         .query_row(
-            "SELECT png FROM sender_logos WHERE domain=?",
-            [domain],
+            "SELECT png FROM mailbox_sender_logos WHERE email=? AND domain=?",
+            params![email, domain],
             |r| r.get::<_, Vec<u8>>(0),
         )
         .optional()?;
     Ok(json!(png.map(|bytes| STANDARD.encode(bytes))))
 }
 
-pub fn list(db: &Connection) -> Result<Value> {
-    let mut stmt = db.prepare("SELECT domain FROM sender_logos ORDER BY domain")?;
+fn list(db: &Connection, email: &str) -> Result<Value> {
+    let mut stmt =
+        db.prepare("SELECT domain FROM mailbox_sender_logos WHERE email=? ORDER BY domain")?;
     Ok(json!(
-        stmt.query_map([], |r| r.get::<_, String>(0))?
+        stmt.query_map([email], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?
     ))
 }
@@ -96,7 +131,7 @@ fn populate(
     folder: Option<(&str, &str)>,
     items: &mut [Value],
 ) -> Result<()> {
-    let mut lookup=db.prepare("SELECT p.png FROM boxes b JOIN letters l ON l.box=b.id JOIN authenticated_senders a ON a.letter=l.id JOIN sender_logos p ON p.domain=a.domain WHERE b.email=? AND b.name=? AND b.id=? AND l.uid=?")?;
+    let mut lookup=db.prepare("SELECT p.png FROM boxes b JOIN letters l ON l.box=b.id JOIN authenticated_senders a ON a.letter=l.id JOIN mailbox_sender_logos p ON p.email=b.email AND p.domain=a.domain WHERE b.email=? AND b.name=? AND b.id=? AND l.uid=?")?;
     for item in items {
         let id = field(item, "id");
         let coordinates: [String; 3];
@@ -153,6 +188,33 @@ mod tests {
     }
 
     #[test]
+    fn old_pins_migrate_once_and_can_be_removed_independently() -> Result<()> {
+        let mut db = Connection::open_in_memory()?;
+        db.execute_batch(include_str!("engine/schema.sql"))?;
+        db.execute_batch("PRAGMA foreign_keys=ON;
+            INSERT INTO domains VALUES('test.example',1,x'00');
+            INSERT INTO accounts(email,domain,hash) VALUES('a@test.example','test.example',''),('b@test.example','test.example','');
+            CREATE TABLE sender_logos(domain TEXT PRIMARY KEY,png BLOB NOT NULL);
+            INSERT INTO sender_logos VALUES('sender.example',x'01');")?;
+        let tx = db.transaction()?;
+        migrate(&tx)?;
+        tx.commit()?;
+        db.execute(
+            "DELETE FROM mailbox_sender_logos WHERE email='a@test.example'",
+            [],
+        )?;
+        let tx = db.transaction()?;
+        migrate(&tx)?;
+        tx.commit()?;
+        assert_eq!(list(&db, "a@test.example")?, json!([]));
+        assert_eq!(list(&db, "b@test.example")?, json!(["sender.example"]));
+        assert_eq!(get(&db, "a@test.example", "sender.example")?, Value::Null);
+        db.execute("DELETE FROM accounts WHERE email='b@test.example'", [])?;
+        assert_eq!(list(&db, "b@test.example")?, json!([]));
+        Ok(())
+    }
+
+    #[test]
     fn metadata_is_bound_to_the_delivered_letter_and_the_current_pin() -> Result<()> {
         let db = Connection::open_in_memory()?;
         db.execute_batch(include_str!("engine/schema.sql"))?;
@@ -169,14 +231,15 @@ mod tests {
         assert!(unpinned[0]["brand"].is_null());
         pin(
             &db,
+            email,
             domain,
             &[Upload {
                 name: "logo.png".into(),
                 bytes: image(32, 32),
             }],
         )?;
-        assert_eq!(list(&db)?, json!([domain]));
-        let logo = get(&db, domain)?;
+        assert_eq!(list(&db, email)?, json!([domain]));
+        let logo = get(&db, email, domain)?;
         assert!(logo.as_str().unwrap().starts_with("iVBORw0KGgo"));
         let mut other = unpinned.clone();
         populate(&db, "other@test.example", inbox, &mut other)?;
@@ -195,7 +258,7 @@ mod tests {
         let mut revoked = smart.clone();
         populate(&db, email, None, &mut smart)?;
         assert_eq!(smart[0]["brand"], logo);
-        db.execute("DELETE FROM sender_logos", [])?;
+        db.execute("DELETE FROM mailbox_sender_logos", [])?;
         populate(&db, email, None, &mut revoked)?;
         assert!(revoked[0]["brand"].is_null());
         Ok(())

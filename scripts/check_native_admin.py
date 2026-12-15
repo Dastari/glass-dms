@@ -1,5 +1,6 @@
 """Exercise administrative changes on a disposable native server."""
 
+import base64
 import hashlib
 import json
 import os
@@ -138,6 +139,49 @@ def check_mailbox_ownership(smtp_port):
     assert any(f["name"] == "Archive" for f in mailbox("folders", second))
     # A settings dialog for a linked mailbox must never alter the active one.
     target_settings = {"mailboxEmail": second, "mailboxProtocol": "imap"}
+    # Use the non-admin session to upload a 16px PNG for the inactive mailbox.
+    boundary = uuid4().hex
+    logo = dict(domain="sender.example", **target_settings)
+    payload = b"".join(
+        f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode()
+        for key, value in dict(action="brand-set", **logo).items()
+    )
+    payload += (
+        f'--{boundary}\r\nContent-Disposition: form-data; name="files"; filename="logo.png"\r\nContent-Type: image/png\r\n\r\n'.encode()
+        + base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAAAAAA6mKC9AAAADUlEQVR4nGNgGAXIAAABEAABoJMRpQAAAABJRU5ErkJggg=="
+        )
+        + f"\r\n--{boundary}--\r\n".encode()
+    )
+    upload = urllib.request.Request(
+        check_local.base_url + "mailbox-settings",
+        payload,
+        headers={
+            "Cookie": check_local.cookie,
+            "X-Glass-Mail": "1",
+            "X-Glass-Identity": request("session")["identity"],
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+        },
+    )
+    with urllib.request.urlopen(upload, timeout=30) as response:
+        assert json.load(response)["ok"]
+    assert request(
+        "mailbox-settings", dict(action="brand-list", **target_settings)
+    ) == ["sender.example"]
+    assert request("mailbox-settings", dict(action="brand-get", **logo)).startswith(
+        "iVBOR"
+    )
+    assert request("mailbox-settings", {"action": "brand-list"}) == []
+    denied(
+        403,
+        "mailbox-settings",
+        dict(logo, action="brand-remove", mailboxEmail="admin@glass.test"),
+    )
+    request("mailbox-settings", dict(action="brand-remove", **logo))
+    assert (
+        request("mailbox-settings", dict(action="brand-list", **target_settings)) == []
+    )
+    print("Mailbox-scoped sender logo upload, preview, isolation and removal passed")
     profile = {
         "action": "save",
         "displayName": "Second mailbox",

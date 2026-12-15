@@ -173,6 +173,14 @@ await page.route("**/*", async (route) => {
     case "/api/mailbox-settings": {
       const op = req.postDataJSON();
       assert.equal(op.mailboxEmail, address);
+      if (op.action.startsWith("brand-")) {
+        assert.equal(op.mailboxProtocol, "imap");
+        if (op.action === "brand-list") return json(["example.test"]);
+        if (op.action === "brand-get")
+          return json(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+          );
+      }
       assert.equal(op.mailboxProtocol, "pop");
       if (op.action === "profile")
         return json({ ...session.settings, displayName: "POP reader" });
@@ -267,11 +275,6 @@ await page.route("**/*", async (route) => {
           ],
         });
       }
-      if (op.action === "brand-list") return json(["example.test"]);
-      if (op.action === "brand-get")
-        return json(
-          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-        );
       operations.push(op);
       if (op.action === "account-delete") summary.accounts = [];
       if (op.action === "account-enable") user.disabled = false;
@@ -619,6 +622,14 @@ try {
   await button("Done").click();
   await button("Account menu").click();
   await item("Mailbox settings").click();
+  await tab("Sender logos").click();
+  await button("example.test").click();
+  await page.getByText("Current logo for example.test").waitFor();
+  await page
+    .locator('img[src^="data:image/png;base64,iVBOR"]')
+    .first()
+    .waitFor();
+
   await tab("Blocked senders").click();
   await page
     .getByText("everywhere@blocked.test", { exact: true })
@@ -708,13 +719,6 @@ try {
       'default._bimi.hosted.test. IN TXT "v=BIMI1; l=https://hosted.test/logo.svg; a=https://hosted.test/mark.pem;"',
       { exact: true },
     )
-    .waitFor();
-  await tab("Sender logos").click();
-  await button("example.test").click();
-  await page.getByText("Current logo for example.test").waitFor();
-  await page
-    .locator('img[src^="data:image/png;base64,iVBOR"]')
-    .first()
     .waitFor();
   await tab("Mailbox OAuth").click();
   assert.equal(
