@@ -2,7 +2,7 @@
 
 Glass DMS is the Rust mail server. **Glass Mail** is its web client.
 
-[Production readiness](docs/production-readiness.md) · [Administration and DNS](docs/administration.md) · [Migration and cutover](docs/migration.md) · [Updates and rollback](docs/releases.md) · [Storage and recovery](STORAGE.md)
+[Linux installer](docs/installation.md) · [Production readiness](docs/production-readiness.md) · [Administration and DNS](docs/administration.md) · [Migration and cutover](docs/migration.md) · [Updates and rollback](docs/releases.md) · [Storage and recovery](STORAGE.md)
 
 Glass DMS runs IMAP and POP3 clients and a mail server in the same Rust process. The native Docker profile serves the Glass UX web app, accepts SMTP mail, signs submissions and stores mail for IMAP and POP3 clients. TanStack Router and Query manage the React client. The password and browser session implementation uses agql-auth. The server is under development. Keep it in a private test environment pending interoperability, security and delivery testing.
 
@@ -70,6 +70,8 @@ The background IMAP client opens the source folder read-only and retrieves full 
 Expand a mailbox in the sidebar to open one of its folders. The account menu also switches mailboxes. Switching affects all tabs in this browser. Each mailbox has its own folders, cache, attachments and drafts. Your Glass Mail password protects linked credentials. **From** lets you send from a connected mailbox while reading another one. IMAP saves a sent copy in the sender’s mailbox.
 
 ## Deploy a private test server
+
+For a fresh Linux installation, use the [guided shell installer](docs/installation.md). The following manual steps are for operators bringing their own certificate and credentials.
 
 Copy `.env.example` to a private `.env`. Set `MAIL_HOST`, `GLASS_BOOTSTRAP_EMAIL` and `GLASS_KEYS` for deployment. Place a PEM certificate chain in `cert.pem`, its unencrypted PKCS#8 key in `key.pem`, a strong initial password in `password`, and 32 random binary bytes in `sync.key` in the private keys directory outside the build context. Keep each file private. The bootstrap password is read only when creating the first account.
 
