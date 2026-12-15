@@ -1,0 +1,25 @@
+# Production readiness review · 16 December 2026
+
+**Verdict — private pilot.** A maintainer can build a working native server. A new operator still needs to prepare storage, credentials, TLS, DNS and a web proxy before the browser wizard can help. A successful delivery on one domain does not validate a public distribution.
+
+## What a new operator gets
+
+| Path | Current behaviour | Missing for a public install |
+| --- | --- | --- |
+| Docker Hub | The supplied Compose files build and reference `glass-dms:local`. The public Docker Hub repository lookup for `dastari/glass-dms` returned 404 during this review. | Publish a documented, versioned image and a matching Compose bundle. Use the same pinned digest for provisioning and runtime. |
+| GitHub | The tracked source builds with Docker BuildKit. The GitHub releases endpoint returned an empty list. The tree has no project license or release workflow. | Choose a distribution license, check third-party redistribution rights, publish signed releases and provide a verified installer. |
+| Local sandbox | `python3 scripts/local.py` generates local credentials and a test certificate for glass.test. | Keep this isolated from production data and public ports. The [manual deployment](../README.md#deploy-a-private-test-server) is the current operator path. |
+| First run | The base Compose service is webmail. The native override adds the mail server. Provisioning copies a supplied key, password and certificate. After bootstrap sign-in, opening `/admin` starts Setup until completed. | A guided first boot that works before a user can sign in and detects incomplete provisioning. |
+| Upgrades | The [optional updater](releases.md) checks SSH-signed release tags, builds from source and can restore an earlier image. The health check covers HTTP. | Exercise a real upgrade and failure recovery with persisted mail, configuration, keys and queue data. An image rollback cannot undo a schema migration. |
+
+## Release gates in order
+
+1. **Make a clean install repeatable.** Provide one supported Linux installation procedure for both Docker Compose and a downloadable shell installer. Verify the release signature before executing it. Check architecture, Compose version, free space, permissions, existing volumes and port conflicts. Separate native and provider-only choices. Generate secrets once with restrictive permissions, refuse to replace an existing key, and support an interrupted install. Bind privately by default.
+2. **Finish onboarding.** Offer a short-lived single-use bootstrap link on a trusted connection. Set the first administrator, hostname and recovery credentials. Confirm an independent key backup. Show pass, failure and retry for TLS, proxy, DNS, ports and storage. Verify the first mailbox and local delivery before suggesting an MX change. Show outbound requirements separately for direct MX and a verified relay. Keep external sending off until explicitly enabled. The [certificate timer](certificates.md) currently requires host setup.
+3. **Prove recovery and mail safety.** Restore an encrypted backup to a blank machine with the separate key. Compare mailbox and folder counts, message hashes, flags, aliases, grants, rules, pending deliveries and signing keys. Rehearse a failed upgrade and document which versions can read each data format. Test non-delivery reports, ambiguous acknowledgements, queue recovery, TLS renewal and expiry, SPF, DKIM, DMARC, MTA-STS and interoperability with independent clients and providers. Review abuse limits, relay restrictions, session revocation, tenant isolation and secret handling before public exposure.
+4. **Automate release verification.** Run locked builds, Rust tests, Clippy, frontend and browser suites, dependency and container scans on clean runners. Test pull, install, restart, upgrade, restore and uninstall without data loss on every advertised architecture. Publish [multi-platform images](https://docs.docker.com/build/building/multi-platform/), checksums, signatures, an [SBOM and build provenance](https://docs.docker.com/build/ci/github-actions/attestations/). Document supported versions, vulnerability reporting and a rollback matrix.
+5. **Operate under load.** Measure queue age, disk growth, memory, latency and connection exhaustion with concurrent mail clients and large mailboxes. Set tested limits. Alert on stalled queues, low disk, certificate expiry and failed backups. Add exportable operational metrics, restore drills and a documented incident response process. The Activity screen is a troubleshooting view, with no guarantee of immutable audit retention.
+
+## Evidence and limits
+
+A Docker build from a Git archive succeeded with a warm build cache. The npm and Cargo advisory checks returned no known vulnerabilities in their respective dependency sets. These checks do not cover base image vulnerabilities, source review, redistribution rights, a cold anonymous build, live provider interoperability or a disaster recovery drill. The build still fetches pinned Glass UX and GraphQL dependencies from GitHub. Verify anonymous access from a clean runner before advertising a source install.

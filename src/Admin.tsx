@@ -1,10 +1,12 @@
 import { UrlInput } from "glass-ux/url-field";
-import { useMemo, useState, type ReactNode } from "react";
+import { useLocation, useNavigate } from "@tanstack/react-router";
+import { useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Wizard } from "glass-ux/stepper";
 import { useTabTitle } from "./tabTitle";
 import {
   SettingsSections,
+  SettingsDialog,
   Dialog,
   type SettingsSection,
 } from "glass-ux/dialog";
@@ -34,7 +36,15 @@ import { Notice } from "glass-ux/notice";
 import { Spinner } from "glass-ux/spinner";
 import { AlertDialog, confirm } from "glass-ux/alert-dialog";
 import { defineActions } from "glass-ux/actions";
-import { IconPower, IconTrash, IconActivity, IconKey } from "glass-ux/icons";
+import {
+  IconCopy,
+  IconImage,
+  IconSend,
+  IconPower,
+  IconTrash,
+  IconActivity,
+  IconKey,
+} from "glass-ux/icons";
 import { toast } from "glass-ux/toast";
 import {
   Globe,
@@ -45,7 +55,6 @@ import {
   FileDown,
   RefreshCw,
   Plus,
-  Trash2,
   ListClock,
   KeyRound,
   Shield,
@@ -62,6 +71,7 @@ interface Domain {
   name: string;
   enabled: boolean;
   delivery: "direct" | "smtp2go";
+  fallback?: "direct" | "smtp2go" | null;
   dkim: string;
   zone: string;
 }
@@ -133,6 +143,7 @@ interface Sender {
   verified: boolean;
   records: string[];
 }
+const aliasColumns = createDataTableColumns<Account["aliases"][number]>();
 const dc = createDataTableColumns<Domain>(),
   ac = createDataTableColumns<Account>(),
   uc = createDataTableColumns<Login>(),
@@ -520,33 +531,59 @@ function MailboxEditor({
       )}
       {mode === "alias" && account && (
         <>
-          {account.aliases.map((a) => (
-            <div className="admin-line" key={a.id}>
-              {a.address}
-              {a.enabled === false && <Badge>Disabled</Badge>}
-              <Button
-                type="button"
-                variant="ghost"
-                aria-label={"Remove " + a.address}
-                icon={<Trash2 />}
-                onClick={async () => {
-                  if (
-                    await confirm({
-                      title: "Remove " + a.address + "?",
-                      tone: "danger",
-                      confirmLabel: "Remove",
-                    })
-                  ) {
-                    try {
-                      await change("alias-remove", { alias: a.id });
-                    } catch (e) {
-                      toast.danger((e as Error).message);
-                    }
-                  }
-                }}
+          {!!account.aliases.length && (
+            <div style={{ height: "14rem" }}>
+              <DataTable
+                id="admin-aliases"
+                label="Mailbox aliases"
+                selectable={false}
+                rows={account.aliases}
+                getRowId={(a) => a.id}
+                columns={aliasColumns.columns([
+                  aliasColumns.accessor("address", {
+                    header: "Alias",
+                    priority: 1,
+                    cardRole: "title",
+                  }),
+                  aliasColumns.accessor("enabled", {
+                    header: "Status",
+                    priority: 1,
+                    cell: (c) => status(c.getValue()),
+                  }),
+                ])}
+                actions={defineActions<Account["aliases"][number]>("alias", [
+                  {
+                    id: "copy",
+                    group: "manage",
+                    label: "Copy address",
+                    icon: IconCopy,
+                    run: ([a]) => navigator.clipboard.writeText(a.address),
+                  },
+                  {
+                    id: "remove",
+                    group: "danger",
+                    icon: IconTrash,
+                    label: "Remove alias",
+                    run: async ([a]) => {
+                      if (
+                        await confirm({
+                          title: "Remove " + a.address + "?",
+                          tone: "danger",
+                          confirmLabel: "Remove",
+                        })
+                      ) {
+                        try {
+                          await change("alias-remove", { alias: a.id });
+                        } catch (e) {
+                          toast.danger((e as Error).message);
+                        }
+                      }
+                    },
+                  },
+                ])}
               />
             </div>
-          ))}
+          )}
           <Field label="Alias address">
             <EmailInput required value={alias} onValueChange={setAlias} />
           </Field>
@@ -556,8 +593,20 @@ function MailboxEditor({
   );
 }
 
-function Import({ state, session }: { state: State; session: Session }) {
-  const [address, setAddress] = useState(session.email),
+function Import({
+  state,
+  session,
+  initial,
+}: {
+  state: State;
+  session: Session;
+  initial: string;
+}) {
+  const [address, setAddress] = useState(
+      state.accounts.some((r) => r.address === initial && r.active)
+        ? initial
+        : session.email,
+    ),
     [source, setSource] = useState(""),
     [password, setPassword] = useState(""),
     [folder, setFolder] = useState("Imported"),
@@ -610,6 +659,7 @@ function Import({ state, session }: { state: State; session: Session }) {
         }
       }}
     >
+      <strong>Destination</strong>
       <Field label="Destination mailbox">
         <Select
           options={options(state.accounts.map((a) => a.address))}
@@ -637,6 +687,7 @@ function Import({ state, session }: { state: State; session: Session }) {
           onChange={(e) => setFolder(e.target.value)}
         />
       </Field>
+      <strong>Source</strong>
       <Field label="Import from">
         <Select
           options={[
@@ -727,6 +778,32 @@ function Queue() {
     <DataTable
       selectable={false}
       id="delivery-queue"
+      actions={defineActions<Queued>("queue", [
+        {
+          group: "manage",
+          id: "retry",
+          label: "Retry held message",
+          icon: IconActivity,
+          disabledReason: ([r]) =>
+            r.nextRetry ? "A retry is already scheduled." : undefined,
+          run: async ([r]) => {
+            try {
+              await request("queue-retry", { id: r.id });
+              await q.refetch();
+              toast.success("Retry scheduled");
+            } catch (e) {
+              toast.danger((e as Error).message);
+            }
+          },
+        },
+        {
+          group: "manage",
+          id: "copy",
+          label: "Copy recipient",
+          icon: IconCopy,
+          run: ([r]) => navigator.clipboard.writeText(r.recipient || ""),
+        },
+      ])}
       label="Delivery queue"
       rows={q.data || []}
       getRowId={(r) => r.id}
@@ -737,7 +814,7 @@ function Queue() {
         <>
           {
             <Button
-              disabled={!q.data?.length}
+              disabled={!q.data?.some((r) => !r.nextRetry)}
               onClick={async () => {
                 try {
                   await request("queue-retry");
@@ -748,7 +825,7 @@ function Queue() {
                 }
               }}
             >
-              Retry queue
+              Retry all held
             </Button>
           }
           <Button
@@ -811,6 +888,66 @@ const dnsProviders = [
   { value: "godaddy", label: "GoDaddy" },
   { value: "cloudflare", label: "Cloudflare" },
 ];
+function DnsHost({
+  zone,
+  provider,
+  onChange,
+  busy,
+}: {
+  zone: string;
+  provider?: string;
+  onChange?: (v: string) => void;
+  busy?: boolean;
+}) {
+  const lookup = useQuery({
+    queryKey: ["admin", "dns-detect", zone],
+    enabled: !!zone,
+    staleTime: 300000,
+    retry: false,
+    queryFn: () =>
+      request<{ provider: string | null; nameservers: string[] }>(
+        "dns-detect",
+        { domain: zone },
+      ),
+  });
+  const match = dnsProviders.find((p) => p.value === lookup.data?.provider);
+  return (
+    <div>
+      <strong>DNS hosting · {zone}</strong>{" "}
+      <div className="admin-actions">
+        {lookup.isPending ? (
+          <Spinner />
+        ) : (
+          <span>
+            {lookup.isError
+              ? "DNS lookup failed"
+              : match?.label || "Unknown DNS provider"}
+            {lookup.data?.nameservers.length
+              ? " · " + lookup.data.nameservers.join(", ")
+              : ""}
+          </span>
+        )}
+        {match && provider !== match.value && onChange && (
+          <Button
+            type="button"
+            disabled={busy}
+            onClick={() => onChange(match.value)}
+          >
+            Use {match.label}
+          </Button>
+        )}
+        <Button
+          type="button"
+          variant="ghost"
+          disabled={lookup.isFetching}
+          onClick={() => void lookup.refetch()}
+        >
+          Check again
+        </Button>
+      </div>
+    </div>
+  );
+}
 function DomainServices({
   state,
   provider,
@@ -824,25 +961,10 @@ function DomainServices({
 }) {
   const host = state.acme?.hostname || state.host;
   const zones = state.domains.map((d) => d.name);
-  const [selection, setSelection] = useState("");
-  const zone =
-    selection ||
-    zones
-      .filter((z) => host === z || host.endsWith("." + z))
-      .sort((a, b) => b.length - a.length)[0] ||
-    zones[0];
-  const lookup = useQuery({
-    queryKey: ["admin", "dns-detect", zone],
-    enabled: !!zone,
-    staleTime: 300000,
-    retry: false,
-    queryFn: () =>
-      request<{ provider: string | null; nameservers: string[] }>(
-        "dns-detect",
-        { domain: zone },
-      ),
-  });
-  const match = dnsProviders.find((p) => p.value === lookup.data?.provider);
+
+  const zone = zones
+    .filter((z) => host === z || host.endsWith("." + z))
+    .sort((a, b) => b.length - a.length)[0];
   return (
     <>
       <strong>Mail certificate</strong>
@@ -860,60 +982,26 @@ function DomainServices({
         </Notice>
       )}
       {zone && (
-        <>
-          <Field label="Check DNS hosting">
-            <Select
-              options={options(zones)}
-              value={zone}
-              onValueChange={(v) => setSelection(v || "")}
-            />
-          </Field>
-          <div className="admin-actions">
-            {lookup.isPending ? (
-              <Spinner />
-            ) : (
-              <span>
-                {lookup.isError
-                  ? "DNS lookup failed"
-                  : match?.label || "Unknown DNS provider"}
-                {lookup.data?.nameservers.length
-                  ? " · " + lookup.data.nameservers.join(", ")
-                  : ""}
-              </span>
-            )}
-            {match &&
-              provider !== match.value &&
-              (host === zone || host.endsWith("." + zone)) && (
-                <Button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => onChange(match.value)}
-                >
-                  Use {match.label}
-                </Button>
-              )}
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={lookup.isFetching}
-              onClick={() => void lookup.refetch()}
-            >
-              Check again
-            </Button>
-          </div>
-        </>
-      )}
-      <Field
-        label="Let’s Encrypt renewal"
-        hint={`Choose the DNS host for ${host}. Each renewal needs permission to update the challenge TXT record.`}
-      >
-        <Select
-          disabled={busy}
-          options={dnsProviders}
-          value={provider}
-          onValueChange={(v) => onChange(v || "off")}
+        <DnsHost
+          zone={zone}
+          provider={provider}
+          onChange={onChange}
+          busy={busy}
         />
-      </Field>
+      )}{" "}
+      <SettingRow
+        label="Let’s Encrypt renewal"
+        description={`Choose the DNS host for ${host}. Each renewal needs permission to update the challenge TXT record.`}
+        control={
+          <Select
+            aria-label="Let’s Encrypt renewal"
+            disabled={busy}
+            options={dnsProviders}
+            value={provider}
+            onValueChange={(v) => onChange(v || "off")}
+          />
+        }
+      />
       <Notice>
         Save a{" "}
         <a
@@ -1040,51 +1128,59 @@ function NativeSettings({
         />
       )}
       {oauth && (
-        <Field
+        <SettingRow
           label="Redirect URI"
-          hint="Register this exact URI as a web redirect in Google Cloud or Microsoft Entra. Use HTTPS outside localhost."
-        >
-          <UrlInput
-            openable={false}
-            requireTld={false}
-            required
-            disabled={busy}
-            value={callback}
-            onValueChange={setRedirect}
-            trailing={
-              <CopyButton
-                label="Copy redirect URI"
-                className="fa-input-btn"
-                value={callback}
-              />
-            }
-          />
-        </Field>
+          description="Register this exact URI as a web redirect in Google Cloud or Microsoft Entra. Use HTTPS outside localhost."
+          control={
+            <UrlInput
+              aria-label="Redirect URI"
+              openable={false}
+              requireTld={false}
+              required
+              disabled={busy}
+              value={callback}
+              onValueChange={setRedirect}
+              trailing={
+                <CopyButton
+                  label="Copy redirect URI"
+                  className="fa-input-btn"
+                  value={callback}
+                />
+              }
+            />
+          }
+        />
       )}
       {hosts && (
-        <Field
+        <SettingRow
           label="Approved import and sync hosts"
-          hint="Enter a hostname and press Enter. Add a port for a nonstandard TLS connection."
-        >
-          <TagInput
-            value={approved ?? state.importHosts ?? []}
-            onValueChange={setApproved}
-            placeholder="imap.example.org"
-            disabled={busy}
-          />
-        </Field>
+          description="Enter a hostname and press Enter. Add a port for a nonstandard TLS connection."
+          control={
+            <TagInput
+              aria-label="Approved import and sync hosts"
+              value={approved ?? state.importHosts ?? []}
+              onValueChange={setApproved}
+              placeholder="imap.example.org"
+              disabled={busy}
+            />
+          }
+        />
       )}
       {Object.entries(fields).map(([name, label]) => (
-        <Field key={name} label={label}>
-          <SecretInput
-            name={label}
-            value={changes[name] ?? secretValue(!!state.credentials?.[name])}
-            onValueChange={(value) =>
-              setChanges((previous) => ({ ...previous, [name]: value }))
-            }
-            disabled={busy}
-          />
-        </Field>
+        <SettingRow
+          key={name}
+          label={label}
+          control={
+            <SecretInput
+              name={label}
+              value={changes[name] ?? secretValue(!!state.credentials?.[name])}
+              onValueChange={(value) =>
+                setChanges((previous) => ({ ...previous, [name]: value }))
+              }
+              disabled={busy}
+            />
+          }
+        />
       ))}
       {error && <Notice tone="danger">{error}</Notice>}
       <div className="admin-actions">
@@ -1445,25 +1541,33 @@ function Delivery({
   state,
   refresh,
 }: {
-  initialDomain?: string;
+  initialDomain: string;
   state: State;
   refresh: () => Promise<void>;
 }) {
-  const [domain, setDomain] = useState(
-      initialDomain || state.domains[0]?.name || "",
-    ),
-    [sender, setSender] = useState<Sender>(),
+  const domain = initialDomain;
+  const [sender, setSender] = useState<Sender>(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
-  const route = state.domains.find((d) => d.name === domain)?.delivery;
-  async function call(action: string, mode?: string) {
+  const selected = state.domains.find((d) => d.name === domain);
+  const route = selected?.delivery;
+  const other = route === "direct" ? "smtp2go" : "direct";
+  const ready = state.smtpApi && state.smtpUser;
+  async function call(action: string, mode?: string, fallback = false) {
     setBusy(true);
     setError("");
     try {
       if (mode) {
         if (
           !(await confirm({
-            title: "Switch to " + routeLabel[mode] + "?",
+            title:
+              "Use " +
+              routeLabel[mode] +
+              (fallback
+                ? " then " +
+                  routeLabel[mode === "direct" ? "smtp2go" : "direct"]
+                : " only") +
+              "?",
             description:
               "This changes outgoing delivery for " +
               domain +
@@ -1472,7 +1576,7 @@ function Delivery({
           }))
         )
           return;
-        await request("route", { domain, mode });
+        await request("route", { domain, mode, fallback });
         await refresh();
         toast.success("Delivery route updated");
       } else {
@@ -1494,37 +1598,45 @@ function Delivery({
   }
   return (
     <div className="admin-stack">
-      <ExternalDelivery state={state} refresh={refresh} />
-      <NativeSettings state={state} refresh={refresh} fields={smtpFields} />
-      <Field label="Sender domain">
-        <Select
-          options={options(state.domains.map((d) => d.name))}
-          value={domain}
-          onValueChange={(v) => {
-            setDomain(v || "");
-            setSender(undefined);
-          }}
-          disabled={busy}
-        />
-      </Field>
       {route && (
-        <FactList
-          variant="rows"
-          facts={[{ label: "Outgoing mail", value: routeLabel[route] }]}
-        />
+        <>
+          <SettingRow
+            label="First choice"
+            description={domain}
+            control={
+              <Select
+                aria-label="First choice"
+                disabled={busy}
+                value={route}
+                options={Object.entries(routeLabel).map(([value, label]) => ({
+                  value,
+                  label,
+                  disabled: value === "smtp2go" && !ready,
+                }))}
+                onValueChange={(v) => {
+                  if (v && v !== route)
+                    void call("route", v, !!selected?.fallback);
+                }}
+              />
+            }
+          />
+          <SettingRow
+            label={"Fall back to " + routeLabel[other]}
+            description="Try the second route only if the first connection is unavailable, before submitting any mail."
+            control={
+              <Switch
+                aria-label="Enable fallback"
+                checked={!!selected?.fallback}
+                disabled={busy || (!ready && !selected?.fallback)}
+                onCheckedChange={(v) => void call("route", route, v)}
+              />
+            }
+          />
+        </>
       )}
-      <Button
-        disabled={
-          busy ||
-          !route ||
-          (route === "direct" && (!state.smtpApi || !state.smtpUser))
-        }
-        onClick={() =>
-          void call("route", route === "direct" ? "smtp2go" : "direct")
-        }
-      >
-        {route === "smtp2go" ? "Use direct delivery" : "Use SMTP2GO"}
-      </Button>
+      {!state.outbound && (
+        <Notice>External delivery is paused for the server.</Notice>
+      )}
       <Notice>
         SMTP2GO requires SMTP credentials and a verified DKIM selector and
         return path for this domain. Other domains keep their own delivery
@@ -1594,6 +1706,8 @@ function accountActions<T extends Account | Login>(
   accounts: Account[],
   choose: (change: AccountChange) => void,
   reset: (row: Account | Login) => void,
+  edit: (id: string) => void,
+  extra: Parameters<typeof defineActions<T>>[1] = [],
 ) {
   const protectedReason = ([row]: readonly T[]) => {
     if (row.address === session.email || row.address === session.primaryEmail)
@@ -1601,6 +1715,25 @@ function accountActions<T extends Account | Login>(
     if (row.role === "Admin") return "Revoke administrator access first.";
   };
   return defineActions<T>(kind, [
+    {
+      id: "edit",
+      label: kind === "sign-in" ? "Edit access" : "Mailbox settings",
+      group: "manage",
+      icon: IconKey,
+      disabledReason: ([r]) =>
+        kind === "mailbox" && r.role !== "User" && r.address !== session.email
+          ? "This administrator is protected."
+          : undefined,
+      run: ([r]) => edit((kind === "sign-in" ? "access:" : "") + r.id),
+    },
+    {
+      id: "copy-address",
+      label: "Copy address",
+      icon: IconCopy,
+      group: "organise",
+      run: ([r]) => navigator.clipboard.writeText(r.address),
+    },
+    ...extra,
     {
       id: "password",
       label: "Reset password",
@@ -1791,42 +1924,164 @@ export default function Admin({
     staleTime: 0,
   });
   const cache = useQueryClient();
-  const [chosen, setSection] = useState(""),
-    [editor, setEditor] = useState(""),
+  const navigate = useNavigate();
+  const hash = useLocation({ select: (l) => l.hash });
+  const chosen = [
+    "setup",
+    "new-domain",
+    "domains",
+    "accounts",
+    "signins",
+    "import",
+    "domain-services",
+    "delivery",
+    "queue",
+    "activity",
+    "oauth",
+    "analysis",
+    "server",
+  ].includes(hash)
+    ? hash
+    : "";
+  function setSection(next: string) {
+    setSearch("");
+    void navigate({ to: "/admin", hash: next, hashScrollIntoView: false });
+  }
+  const [importAddress, setImportAddress] = useState("");
+  const [editor, setEditor] = useState(""),
     [domain, setDomain] = useState(""),
+    [domainTab, setDomainTab] = useState("dns"),
+    [relay, setRelay] = useState(false),
     [search, setSearch] = useState("");
   const state = q.data;
   const section =
     chosen || (state?.setupComplete === false ? "setup" : "domains");
   const [change, setChange] = useState<AccountChange>();
   const [reset, setReset] = useState<Account | Login>();
-  const actions = useMemo(
-    () =>
-      state
-        ? {
-            users: accountActions<Login>(
-              "sign-in",
-              session,
-              state.accounts,
-              setChange,
-              setReset,
-            ),
-            mail: accountActions<Account>(
-              "mailbox",
-              session,
-              state.accounts,
-              setChange,
-              setReset,
-            ),
-          }
-        : undefined,
-    [session, state],
-  );
+  const actions = state
+    ? {
+        users: accountActions<Login>(
+          "sign-in",
+          session,
+          state.accounts,
+          setChange,
+          setReset,
+          setEditor,
+        ),
+        mail: accountActions<Account>(
+          "mailbox",
+          session,
+          state.accounts,
+          setChange,
+          setReset,
+          setEditor,
+          [
+            {
+              id: "import",
+              label: "Import mail",
+              group: "open",
+              icon: IconActivity,
+              disabledReason: ([r]) =>
+                !r.active ? "Enable this mailbox first." : undefined,
+              run: ([r]) => {
+                setImportAddress(r.address);
+                setSection("import");
+              },
+            },
+            {
+              id: "role",
+              label: ([r]) =>
+                r.role === "Admin"
+                  ? "Revoke administrator access"
+                  : "Grant administrator access",
+              group: "manage",
+              icon: IconKey,
+              disabledReason: ([r]) =>
+                r.login === false
+                  ? "This mailbox has no sign-in."
+                  : r.address === session.email ||
+                      r.address === session.primaryEmail
+                    ? "You can’t change your own role."
+                    : r.role !== "Admin" && !r.active
+                      ? "Enable this mailbox first."
+                      : undefined,
+              run: ([r]) => changeRole(r),
+            },
+          ],
+        ),
+      }
+    : undefined;
   async function refresh() {
     await q.refetch({ throwOnError: true });
   }
-  const selected =
-    state?.domains.find((d) => d.name === domain) || state?.domains[0];
+  const selected = state?.domains.find((d) => d.name === domain);
+  function openDomain(d: Domain, tab = "dns") {
+    setDomain(d.name);
+    setDomainTab(tab);
+  }
+  const domainActions = defineActions<Domain>("hosted-domain", [
+    {
+      group: "manage",
+      id: "dns",
+      label: "DNS & DKIM",
+      icon: IconKey,
+      run: ([d]) => openDomain(d),
+    },
+    {
+      group: "manage",
+      id: "delivery",
+      label: "Delivery priorities",
+      icon: IconSend,
+      run: ([d]) => openDomain(d, "delivery"),
+    },
+    {
+      group: "manage",
+      id: "logo",
+      label: "Sender logo",
+      icon: IconImage,
+      run: ([d]) => openDomain(d, "logo"),
+    },
+    {
+      group: "manage",
+      id: "state",
+      label: ([d]) => (d.enabled ? "Disable" : "Enable"),
+      icon: IconPower,
+      disabledReason: ([d]) =>
+        session.email.toLowerCase().endsWith("@" + d.name)
+          ? "Your active domain is protected."
+          : undefined,
+      run: ([d]) => void toggle(d),
+    },
+  ]);
+  const domainColumn = dc.accessor("name", {
+    header: "Domain",
+    priority: 1,
+    cardRole: "title",
+    width: 12,
+    cell: ({ row }) => (
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={() =>
+          openDomain(row.original, section === "delivery" ? "delivery" : "dns")
+        }
+      >
+        {row.original.name}
+      </Button>
+    ),
+  });
+  const primaryColumn = dc.accessor("delivery", {
+    header: "1 · Primary",
+    priority: 1,
+    width: 9,
+    cell: (c) => routeLabel[c.getValue()],
+  });
+  const fallbackColumn = dc.accessor("fallback", {
+    header: "2 · Fallback",
+    priority: 1,
+    width: 9,
+    cell: (c) => (c.getValue() ? routeLabel[c.getValue()!] : "Off"),
+  });
   const enabled = state?.domains.filter((d) => d.enabled) || [];
   const account = state?.accounts.find((a) => a.id === editor);
   const login = state?.users?.find((u) => "access:" + u.id === editor);
@@ -1919,8 +2174,7 @@ export default function Admin({
               state={state}
               refresh={refresh}
               adding={section === "new-domain"}
-              finish={(name) => {
-                setDomain(name);
+              finish={() => {
                 setSection("accounts");
               }}
               cancel={() => setSection("domains")}
@@ -1936,30 +2190,17 @@ export default function Admin({
             <DataTable
               selectable={false}
               id="mail-domains"
+              actions={domainActions}
+              onRowOpen={(d) => openDomain(d)}
               label="Accepted domains"
               rows={state.domains.filter((d) => filter(d.name))}
               getRowId={(d) => d.id}
               toolbar={controls("domain")}
               emptyMessage="No domains found"
               columns={dc.columns([
-                dc.accessor("name", {
-                  header: "Domain",
-                  priority: 1,
-                  cardRole: "title",
-                  width: 12,
-                  cell: (c) => (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => {
-                        setDomain(c.getValue());
-                        setSection("dns");
-                      }}
-                    >
-                      {c.getValue()}
-                    </Button>
-                  ),
-                }),
+                domainColumn,
+                primaryColumn,
+                fallbackColumn,
                 dc.accessor("enabled", {
                   header: "Incoming mail",
                   width: 9,
@@ -1968,24 +2209,6 @@ export default function Admin({
                   cell: (c) => status(c.getValue(), "Accepted", "Disabled"),
                 }),
                 dc.accessor("dkim", { header: "DKIM", width: 8 }),
-                dc.display({
-                  id: "manage",
-                  header: "Manage",
-                  width: 8,
-                  priority: 1,
-                  cell: ({ row }) => (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={session.email
-                        .toLowerCase()
-                        .endsWith("@" + row.original.name)}
-                      onClick={() => void toggle(row.original)}
-                    >
-                      {row.original.enabled ? "Disable" : "Enable"}
-                    </Button>
-                  ),
-                }),
               ])}
             />
           ),
@@ -2000,6 +2223,7 @@ export default function Admin({
               <DataTable
                 selectable={false}
                 id="mail-signins"
+                onRowOpen={(r) => setEditor("access:" + r.id)}
                 actions={actions?.users}
                 label="Sign-in accounts"
                 rows={(state.users ?? []).filter((u) =>
@@ -2064,6 +2288,10 @@ export default function Admin({
             <DataTable
               selectable={false}
               id="mail-accounts"
+              onRowOpen={(r) => {
+                if (r.role === "User" || r.address === session.email)
+                  setEditor(r.id);
+              }}
               actions={actions?.mail}
               label="Mail accounts"
               rows={state.accounts.filter((a) =>
@@ -2186,7 +2414,9 @@ export default function Admin({
           label: "Import",
           value: "import",
           icon: <FileDown />,
-          content: <Import state={state} session={session} />,
+          content: (
+            <Import state={state} session={session} initial={importAddress} />
+          ),
         },
         {
           label: "Domain services",
@@ -2207,130 +2437,81 @@ export default function Admin({
           ),
         },
         {
-          label: "DNS & DKIM",
-          value: "dns",
-          icon: <KeyRound />,
-          layout: "wide",
-          content: selected ? (
-            <div className="admin-stack">
-              <Field label="Domain">
-                <Select
-                  options={options(state.domains.map((d) => d.name))}
-                  value={selected.name}
-                  onValueChange={(d) => setDomain(d || "")}
-                />
-              </Field>
-              <FactList
-                variant="rows"
-                facts={[
-                  { label: "DKIM management", value: selected.dkim },
-                  {
-                    label: "Outgoing mail",
-                    value: routeLabel[selected.delivery],
-                  },
-                  ...state.keys
-                    .filter((k) => k.domainId === selected.id)
-                    .map((k) => ({
-                      label: k.selector,
-                      value: (
-                        <Badge
-                          tone={k.stage === "active" ? "success" : "neutral"}
-                        >
-                          {k.stage}
-                        </Badge>
-                      ),
-                    })),
-                ]}
-              />
-              <Notice>
-                Publish these records with your DNS provider. They show the
-                server configuration. Verify them with your DNS provider.
-              </Notice>
-              <Records text={selected.zone || ""} />
-              {selected.enabled && (
-                <Cloudflare
-                  key={selected.name}
-                  domain={selected.name}
-                  state={state}
-                  refresh={refresh}
-                />
-              )}
-              <BimiRecord key={selected.name} domain={selected.name} />
-            </div>
-          ) : (
-            <Notice>Create a domain first.</Notice>
-          ),
-        },
-        {
-          label: "Authentication",
-          value: "auth",
+          label: "Message analysis",
+          value: "analysis",
           icon: <ShieldCheck />,
           layout: "wide",
           content: (
-            <div className="admin-stack">
-              <FactList
-                variant="rows"
-                facts={[
-                  ["SPF · HELO", "spfEhloVerify"],
-                  ["SPF · envelope", "spfFromVerify"],
-                  ["DKIM", "dkimVerify"],
-                  ["DMARC", "dmarcVerify"],
-                  ["ARC", "arcVerify"],
-                  ["Reverse IP", "reverseIpVerify"],
-                ].map(([label, key]) => ({
-                  label,
-                  value: ruleText(state.auth[key]),
-                }))}
-              />
-              {state.auth.arcVerify?.else === "disable" &&
-                !Object.keys(state.auth.arcVerify.match).length && (
-                  <Button
-                    onClick={async () => {
-                      if (
-                        await confirm({
-                          title:
-                            "Enable ARC verification for incoming mail on port 25?",
-                          confirmLabel: "Enable ARC",
-                        })
-                      ) {
-                        try {
-                          await request("arc-enable");
-                          await refresh();
-                        } catch (e) {
-                          toast.danger((e as Error).message);
-                        }
-                      }
-                    }}
-                  >
-                    Enable ARC verification
-                  </Button>
-                )}
-              <strong>DKIM signing rule</strong>
-              <pre className="admin-zone">{ruleText(state.signing)}</pre>
-              <strong>Message analysis</strong>
-              <FactList
-                variant="rows"
-                facts={["Jev", "OpenAI Decisions"].map((label) => ({
-                  label,
-                  value: status(
-                    state.providers.includes(label),
-                    "Configured",
-                    "No API key",
-                  ),
-                }))}
-              />
-              <Notice>
-                Mailbox users choose when to run an analysis.{" "}
-                {"Manage provider keys in Server settings."}
-              </Notice>
-            </div>
+            <NativeSettings
+              key="analysis"
+              state={state}
+              refresh={refresh}
+              fields={providerFields}
+            />
           ),
         },
         {
           label: "Delivery",
           value: "delivery",
           icon: <Send />,
-          content: <Delivery state={state} refresh={refresh} />,
+          layout: "fill",
+          content: (
+            <div className="admin-delivery">
+              <ExternalDelivery state={state} refresh={refresh} />
+              <SettingRow
+                label="SMTP2GO"
+                description={
+                  state.smtpApi && state.smtpUser
+                    ? "API and SMTP credentials configured"
+                    : "Set credentials before enabling the relay for a domain."
+                }
+                control={
+                  <Button onClick={() => setRelay(true)}>
+                    Configure relay
+                  </Button>
+                }
+              />
+              <DataTable
+                selectable={false}
+                id="delivery-priorities"
+                rows={state.domains.filter((d) => filter(d.name))}
+                getRowId={(d) => d.id}
+                toolbar={
+                  <SearchField
+                    aria-label="Search sender domains"
+                    placeholder="Search sender domains"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    onClear={() => setSearch("")}
+                  />
+                }
+                label="Delivery priorities"
+                actions={domainActions}
+                onRowOpen={(d) => openDomain(d, "delivery")}
+                emptyMessage={
+                  search
+                    ? "No matching domains"
+                    : "Add a domain to configure delivery"
+                }
+                columns={dc.columns([
+                  domainColumn,
+                  primaryColumn,
+                  fallbackColumn,
+                  dc.display({
+                    id: "state",
+                    header: "Status",
+                    priority: 1,
+                    cell: ({ row }) =>
+                      status(
+                        row.original.enabled && !!state.outbound,
+                        "Enabled",
+                        row.original.enabled ? "Paused" : "Disabled",
+                      ),
+                  }),
+                ])}
+              />
+            </div>
+          ),
         },
         {
           label: "Queue",
@@ -2369,12 +2550,28 @@ export default function Admin({
           value: "server",
           icon: <Settings2 />,
           content: (
-            <NativeSettings
-              state={state}
-              refresh={refresh}
-              fields={providerFields}
-              hosts
-            />
+            <div className="admin-stack">
+              <NativeSettings
+                key="hosts"
+                state={state}
+                refresh={refresh}
+                fields={{}}
+                hosts
+              />
+              <strong>Mail authentication</strong>
+              <FactList
+                variant="rows"
+                facts={[
+                  {
+                    label: "SPF · envelope",
+                    value: ruleText(state.auth.spfFromVerify),
+                  },
+                  { label: "DKIM", value: ruleText(state.auth.dkimVerify) },
+                  { label: "DMARC", value: ruleText(state.auth.dmarcVerify) },
+                  { label: "DKIM signing", value: ruleText(state.signing) },
+                ]}
+              />
+            </div>
           ),
         },
       ]
@@ -2408,7 +2605,9 @@ export default function Admin({
             icon={<RefreshCw />}
             disabled={q.isFetching}
             onClick={() => {
-              if (section === "activity")
+              if (section === "queue")
+                void cache.invalidateQueries({ queryKey: ["admin", "queue"] });
+              else if (section === "activity")
                 void cache.invalidateQueries({
                   queryKey: ["admin", "activity", session.identity],
                 });
@@ -2423,12 +2622,112 @@ export default function Admin({
           label="Administration"
           section={state ? section : "domains"}
           onSectionChange={(v) => {
+            setImportAddress("");
             setSection(v);
-            setSearch("");
           }}
           sections={sections}
         />
       </main>
+      {state && selected && (
+        <SettingsDialog
+          open
+          key={selected.name}
+          title={selected.name}
+          subtitle="Domain settings"
+          icon={<Globe />}
+          section={domainTab}
+          onSectionChange={setDomainTab}
+          onOpenChange={(v) => {
+            if (!v) setDomain("");
+          }}
+          footer={<Button onClick={() => setDomain("")}>Done</Button>}
+          sections={[
+            {
+              label: "DNS & DKIM",
+              value: "dns",
+              icon: <KeyRound />,
+              content: (
+                <div className="admin-stack">
+                  <DnsHost zone={selected.name} />{" "}
+                  <FactList
+                    variant="rows"
+                    facts={[
+                      { label: "DKIM management", value: selected.dkim },
+                      {
+                        label: "Outgoing mail",
+                        value: routeLabel[selected.delivery],
+                      },
+                      ...state.keys
+                        .filter((k) => k.domainId === selected.id)
+                        .map((k) => ({
+                          label: k.selector,
+                          value: (
+                            <Badge
+                              tone={
+                                k.stage === "active" ? "success" : "neutral"
+                              }
+                            >
+                              {k.stage}
+                            </Badge>
+                          ),
+                        })),
+                    ]}
+                  />
+                  <Notice>
+                    Publish these records with your DNS provider. They show the
+                    server configuration. Verify them with your DNS provider.
+                  </Notice>
+                  <Records text={selected.zone || ""} />
+                  {selected.enabled && (
+                    <Cloudflare
+                      key={selected.name}
+                      domain={selected.name}
+                      state={state}
+                      refresh={refresh}
+                    />
+                  )}
+                </div>
+              ),
+            },
+            {
+              label: "Delivery",
+              value: "delivery",
+              icon: <Send />,
+              content: (
+                <Delivery
+                  state={state}
+                  refresh={refresh}
+                  initialDomain={selected.name}
+                />
+              ),
+            },
+            {
+              label: "Sender logo",
+              value: "logo",
+              icon: <Globe />,
+              content: <BimiRecord domain={selected.name} />,
+            },
+          ]}
+        />
+      )}
+      {state && relay && (
+        <Dialog.Root open onOpenChange={setRelay}>
+          <Dialog.Popup size="md">
+            <Dialog.Header title="SMTP2GO credentials" />
+            <Dialog.Body>
+              <NativeSettings
+                key="smtp"
+                fields={smtpFields}
+                refresh={refresh}
+                state={state}
+              />
+            </Dialog.Body>
+            <Dialog.Footer>
+              <Button onClick={() => setRelay(false)}>Done</Button>
+            </Dialog.Footer>
+          </Dialog.Popup>
+        </Dialog.Root>
+      )}
       {reset && <ResetPassword row={reset} close={() => setReset(undefined)} />}
       {change && (
         <ChangeAccount

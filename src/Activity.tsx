@@ -8,6 +8,9 @@ import {
   localPage,
 } from "glass-ux/data-table";
 import { IconActivity, IconHistory, IconDatabase } from "glass-ux/icons";
+import { defineActions } from "glass-ux/actions";
+import { IconCopy, IconSearch } from "glass-ux/icons";
+import { Switch } from "glass-ux/switch";
 import { Metric } from "glass-ux/metric";
 import { Segmented } from "glass-ux/segmented";
 import { Progress } from "glass-ux/progress";
@@ -24,6 +27,8 @@ type Mailbox = {
 type EventRow = {
   id: number;
   at: number;
+  repeats: number;
+  firstAt: number;
   mailbox: string;
   event: string;
   detail: string;
@@ -66,6 +71,12 @@ const eventColumns = events.columns([
   }),
   events.accessor("event", {
     header: "Event",
+    cell: ({ row: { original: r } }) => (
+      <>
+        {r.event}{" "}
+        {r.repeats > 1 && <Badge>×{r.repeats.toLocaleString()}</Badge>}
+      </>
+    ),
     priority: 1,
     cardRole: "title",
     width: 10,
@@ -168,6 +179,12 @@ const pageSize = 50;
 
 export function Activity({ identity }: { identity: string }) {
   const [view, setView] = useState<View>("events");
+  const [raw, setRaw] = useState(false);
+  function search(value: string) {
+    setQuery(value);
+    setPage(0);
+    setView("events");
+  }
   const [q, setQuery] = useState("");
   const [page, setPage] = useState(0);
   const [usage, setUsage] = useState({
@@ -176,10 +193,11 @@ export function Activity({ identity }: { identity: string }) {
     sorting: [{ id: "bytes", desc: true }],
   });
   const report = useQuery({
-    queryKey: ["admin", "activity", identity, q, page],
+    queryKey: ["admin", "activity", identity, q, page, raw],
     queryFn: () =>
       api<ActivityData>("admin", {
         action: "activity",
+        ...(raw ? { raw } : {}),
         q,
         offset: page * pageSize,
       }),
@@ -238,6 +256,44 @@ export function Activity({ identity }: { identity: string }) {
           <DataTable
             {...shared}
             id="server-events"
+            toolbar={
+              <label className="admin-actions">
+                <Switch
+                  aria-label="Show individual events"
+                  checked={raw}
+                  onCheckedChange={(v) => {
+                    setRaw(v);
+                    setPage(0);
+                  }}
+                />
+                Show individual events
+              </label>
+            }
+            actions={defineActions<EventRow>("event", [
+              {
+                group: "open",
+                id: "mailbox",
+                label: "Filter by mailbox",
+                disabledReason: ([r]) =>
+                  r.mailbox ? undefined : "Server event",
+                icon: IconSearch,
+                run: ([r]) => search(r.mailbox),
+              },
+              {
+                group: "open",
+                id: "event",
+                label: "Filter by event",
+                icon: IconSearch,
+                run: ([r]) => search(r.event),
+              },
+              {
+                group: "manage",
+                id: "copy",
+                label: "Copy event",
+                icon: IconCopy,
+                run: ([r]) => navigator.clipboard.writeText(JSON.stringify(r)),
+              },
+            ])}
             label="Server events"
             rows={data?.events ?? []}
             getRowId={(r) => String(r.id)}
@@ -257,16 +313,39 @@ export function Activity({ identity }: { identity: string }) {
               placeholder: "Search events, mailboxes or details",
               toCondition: () => null,
             }}
-            status="Last 30 days"
+            status={
+              raw
+                ? "Last 30 days"
+                : "Last 30 days · Routine connections grouped every 5 minutes"
+            }
             emptyMessage="No events in the last 30 days"
             renderRowDetail={(row) => (
-              <div className="activity-detail">{row.detail || row.event}</div>
+              <div className="activity-detail">
+                {row.repeats > 1 && (
+                  <div>
+                    {row.repeats} occurrences from{" "}
+                    {new Date(row.firstAt * 1000).toLocaleString()} to{" "}
+                    {new Date(row.at * 1000).toLocaleString()}
+                  </div>
+                )}
+                {row.detail || row.event}
+              </div>
             )}
           />
         ) : view === "daily" ? (
           <DataTable
             {...shared}
             id="daily-events"
+            onRowOpen={(r) => search(r.event)}
+            actions={defineActions<Count>("daily", [
+              {
+                id: "show",
+                group: "open",
+                label: "View matching events",
+                icon: IconSearch,
+                run: ([r]) => search(r.event),
+              },
+            ])}
             label="Events in the last 24 hours"
             rows={data?.counts ?? []}
             getRowId={(r) => r.event}
@@ -281,6 +360,22 @@ export function Activity({ identity }: { identity: string }) {
             rows={boxes.rows}
             rowCount={boxes.count}
             getRowId={(r) => r.email}
+            actions={defineActions<Mailbox>("usage", [
+              {
+                id: "show",
+                group: "open",
+                label: "View mailbox events",
+                icon: IconSearch,
+                run: ([r]) => search(r.email),
+              },
+              {
+                id: "copy",
+                group: "manage",
+                label: "Copy address",
+                icon: IconCopy,
+                run: ([r]) => navigator.clipboard.writeText(r.email),
+              },
+            ])}
             columns={storageColumns}
             search={storageSearch}
             state={usage}

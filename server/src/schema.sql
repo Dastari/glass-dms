@@ -52,3 +52,5 @@ CREATE TABLE IF NOT EXISTS reaction_preferences(
 
 CREATE TABLE IF NOT EXISTS send_preferences(
   email TEXT PRIMARY KEY, delay INTEGER NOT NULL CHECK(delay IN (0,5,10,20,30)));
+
+CREATE TABLE IF NOT EXISTS swipe_preferences(email TEXT PRIMARY KEY, actions TEXT NOT NULL);

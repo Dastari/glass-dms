@@ -7,7 +7,8 @@ import {
   type PointerEvent,
 } from "react";
 import { Button } from "glass-ux/button";
-import { Flag, Mail, MailOpen, Trash2 } from "lucide-react";
+import { defaultSwipes, type SwipeSettings, type SwipeAction } from "./api";
+import { Archive, Flag, Mail, MailOpen, Trash2 } from "lucide-react";
 
 const compact = matchMedia(
   "(max-width: 700px), (max-width: 980px) and (pointer: coarse) and (max-height: 500px)",
@@ -85,7 +86,13 @@ export function SwipeRow({
   read,
   flag,
   remove,
+  settings,
+  archive,
+  archived,
 }: {
+  settings?: SwipeSettings | null;
+  archive: () => void;
+  archived: boolean;
   busy: boolean;
   enabled: boolean;
   children: ReactNode;
@@ -116,15 +123,45 @@ export function SwipeRow({
       document.removeEventListener("scroll", outside, true);
     };
   }, [open]);
+  const config = settings ?? defaultSwipes;
+  const actions = {
+    read: {
+      label: seen ? "Unread" : "Read",
+      icon: seen ? <Mail /> : <MailOpen />,
+      run: read,
+    },
+    flag: { label: flagged ? "Unflag" : "Flag", icon: <Flag />, run: flag },
+    trash: { label: trash ? "Delete" : "Trash", icon: <Trash2 />, run: remove },
+    archive: {
+      label: archived ? "Inbox" : "Archive",
+      icon: <Archive />,
+      run: archive,
+    },
+  };
+  function buttons(dx: number) {
+    const main = dx > 0 ? config.right : config.left;
+    const extra = dx > 0 ? config.rightExtra : config.leftExtra;
+    return (
+      main === "none" ? [] : [main, extra === main ? "none" : extra]
+    ).filter((a): a is Exclude<SwipeAction, "none"> => a !== "none");
+  }
   const swipe = useSwipe(
     "x",
     (dx) => {
-      if (Math.abs(dx) >= full() && !open) {
+      const keys = buttons(dx);
+      if (!keys.length) {
         close();
-        (dx > 0 ? read : remove)();
         return;
       }
-      const next = open ? 0 : dx > 38 ? 86 : dx < -38 ? -152 : 0;
+      if (config.full && Math.abs(dx) >= full() && !open) {
+        close();
+        actions[keys[0]].run();
+        return;
+      }
+      const next =
+        open || Math.abs(dx) <= 38
+          ? 0
+          : Math.sign(dx) * (keys.length === 1 ? 86 : 162);
       setOpen(next);
       setOffset(next);
     },
@@ -136,14 +173,19 @@ export function SwipeRow({
                 0,
                 Math.min(Math.abs(open), Math.sign(open) * (open + dx)),
               )
-          : dx,
+          : buttons(dx).length
+            ? dx
+            : 0,
       ),
     close,
   );
-  const armed = !!offset && Math.abs(offset) >= full();
+  const armed = config.full && !!offset && Math.abs(offset) >= full();
   useEffect(() => {
     if (!enabled || busy) close();
   }, [enabled, busy]);
+  useEffect(close, [config]);
+  const visible = buttons(offset).slice(0, armed ? 1 : 2);
+  if (offset < 0) visible.reverse();
   if (!enabled) return children;
   return (
     <div
@@ -166,42 +208,19 @@ export function SwipeRow({
             [offset > 0 ? "left" : "right"]: 0,
           }}
         >
-          {offset > 0 ? (
+          {visible.map((key) => (
             <Button
-              icon={seen ? <Mail /> : <MailOpen />}
+              key={key}
+              className={"swipe-" + key}
+              icon={actions[key].icon}
               onClick={() => {
                 close();
-                read();
+                actions[key].run();
               }}
             >
-              {seen ? "Unread" : "Read"}
+              {actions[key].label}
             </Button>
-          ) : (
-            <>
-              {!armed && (
-                <Button
-                  className="swipe-flag"
-                  icon={<Flag />}
-                  onClick={() => {
-                    close();
-                    flag();
-                  }}
-                >
-                  {flagged ? "Unflag" : "Flag"}
-                </Button>
-              )}
-              <Button
-                className="swipe-trash"
-                icon={<Trash2 />}
-                onClick={() => {
-                  close();
-                  remove();
-                }}
-              >
-                {trash ? "Delete" : "Trash"}
-              </Button>
-            </>
-          )}
+          ))}
         </div>
       )}
       <div

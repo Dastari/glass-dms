@@ -10,17 +10,52 @@ use std::net::ToSocketAddrs;
 pub fn enabled() -> bool {
     config::get("GLASS_OUTBOUND").is_ok_and(|v| v == "1")
 }
-pub fn set_mode(db: &Connection, domain: &str, mode: &str) -> Result<()> {
+pub fn set_mode(db: &Connection, domain: &str, mode: &str, backup: bool) -> Result<()> {
+    let tx = db.unchecked_transaction()?;
+    let backup_key = format!("fallback/{domain}");
+    tx.execute("DELETE FROM settings WHERE key=?", [&backup_key])?;
+    if backup {
+        tx.execute(
+            "INSERT INTO settings VALUES(?,?)",
+            params![
+                backup_key,
+                config::seal(backup_key.as_bytes(), mode.as_bytes())?
+            ],
+        )?;
+    }
     ensure!(crate::admin::valid_domain(domain) && matches!(mode, "direct" | "smtp2go"));
     let key = format!("delivery/{domain}");
-    db.execute(
+    tx.execute(
         "INSERT OR REPLACE INTO settings VALUES(?,?)",
         params![
             key,
             config::seal(format!("route/{key}").as_bytes(), mode.as_bytes())?
         ],
     )?;
+    tx.commit()?;
     Ok(())
+}
+pub fn fallback(db: &Connection, domain: &str, primary: &str) -> Result<Option<&'static str>> {
+    let key = format!("fallback/{}", domain.to_ascii_lowercase());
+    let sealed: Option<Vec<u8>> = db
+        .query_row("SELECT value FROM settings WHERE key=?", [&key], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    if let Some(value) = sealed
+        && config::open(key.as_bytes(), &value)? == primary.as_bytes()
+    {
+        return Ok(Some(if primary == "direct" {
+            "smtp2go"
+        } else {
+            "direct"
+        }));
+    }
+    Ok(None)
+}
+pub fn uses_relay(db: &Connection, domain: &str) -> Result<bool> {
+    let primary = mode(db, domain)?;
+    Ok(primary == "smtp2go" || fallback(db, domain, &primary)?.is_some())
 }
 pub fn mode(db: &Connection, domain: &str) -> Result<String> {
     // Preserve the server-wide route for installations predating per-domain settings.
@@ -177,17 +212,60 @@ impl<'a> Submission<'a> {
 }
 fn deliver(db: &Connection, mode: &str, from: &str, to: &str, raw: &[u8]) -> Result<()> {
     let msg = Submission::new(from, to, raw)?;
+    let domain = from.rsplit_once('@').context("sender domain")?.1;
+    let backup = fallback(db, domain, mode)?;
+    let mut connection = choose_route(mode, backup, |route| {
+        let result = connect_route(db, route, &msg, to)?;
+        if route != mode && result.is_some() {
+            log(db, from, "Delivery fallback", route, 0);
+        }
+        Ok(result)
+    })?;
+    ensure!(ownership::allowed(db, from)?, "sender disabled");
+    msg.send(&mut connection)
+}
+// Only an unavailable transport can try the next route. Authentication,
+// policy errors and SMTP transactions never trigger immediate resubmission.
+fn choose_route<T>(
+    primary: &str,
+    backup: Option<&str>,
+    mut open: impl FnMut(&str) -> Result<Option<T>>,
+) -> Result<T> {
+    for route in std::iter::once(primary).chain(backup) {
+        if let Some(c) = open(route)? {
+            return Ok(c);
+        }
+    }
+    bail!("No available delivery route")
+}
+fn connect_route(
+    db: &Connection,
+    mode: &str,
+    msg: &Submission<'_>,
+    to: &str,
+) -> Result<Option<SmtpConnection>> {
     let hello = ClientId::Domain(host());
     if mode == "smtp2go" {
         let relay = "mail.smtp2go.com";
         let tls = TlsParameters::new(relay.into())?;
-        let mut c = SmtpConnection::connect(
+        let mut c = match SmtpConnection::connect(
             (relay, 465),
             Some(Duration::from_secs(60)),
             &hello,
             Some(&tls),
             None,
-        )?;
+        ) {
+            Ok(c) => c,
+            Err(e)
+                if !e.is_tls()
+                    && (e.is_timeout()
+                        || std::error::Error::source(&e)
+                            .is_some_and(|cause| cause.is::<std::io::Error>())) =>
+            {
+                return Ok(None);
+            }
+            Err(e) => return Err(e.into()),
+        };
         ensure!(c.is_encrypted());
         let credentials = Credentials::new(
             config::get("SMTP2GO_USERNAME")?,
@@ -197,8 +275,7 @@ fn deliver(db: &Connection, mode: &str, from: &str, to: &str, raw: &[u8]) -> Res
             c.auth(&[Mechanism::Plain, Mechanism::Login], &credentials)?
                 .has_code(235)
         );
-        ensure!(ownership::allowed(db, from)?, "sender disabled");
-        return msg.send(&mut c);
+        return Ok(Some(c));
     }
     ensure!(mode == "direct");
     let domain = to.rsplit_once('@').context("domain")?.1;
@@ -206,6 +283,7 @@ fn deliver(db: &Connection, mode: &str, from: &str, to: &str, raw: &[u8]) -> Res
     let exchanges = route(&domain)?;
     let policy = sts::lookup(db, &domain)?;
     let enforce = policy.as_ref().is_some_and(sts::Policy::enforce);
+    let mut connected = false;
     for mx in exchanges
         .into_iter()
         .filter(|mx| policy.as_ref().is_none_or(|p| p.permits(mx)))
@@ -221,6 +299,7 @@ fn deliver(db: &Connection, mode: &str, from: &str, to: &str, raw: &[u8]) -> Res
             else {
                 continue;
             };
+            connected = true;
             if connection.can_starttls()
                 && connection
                     .starttls(&TlsParameters::new(mx.clone())?, &hello)
@@ -236,12 +315,12 @@ fn deliver(db: &Connection, mode: &str, from: &str, to: &str, raw: &[u8]) -> Res
             // A missing final DATA response is ambiguous. Do not immediately
             // resubmit to another MX or reinterpret a failed QUIT as a failed send.
             if msg.compatible(&connection) {
-                ensure!(ownership::allowed(db, from)?, "sender disabled");
-                return msg.send(&mut connection);
+                return Ok(Some(connection));
             }
         }
     }
-    bail!("MX delivery failed")
+    ensure!(!enforce && !connected, "MX delivery failed");
+    Ok(None)
 }
 type SpoolItem = (i64, String, String, Vec<u8>, u32);
 fn claim(db: &Connection) -> Result<Option<SpoolItem>> {
@@ -543,4 +622,24 @@ mod tests {
         );
         Ok(())
     }
+}
+
+#[test]
+fn route_priority() -> Result<()> {
+    let mut tried = vec![];
+    let chosen = choose_route("direct", Some("smtp2go"), |r| {
+        tried.push(r.to_owned());
+        Ok((r == "smtp2go").then_some(42))
+    })?;
+    assert_eq!(chosen, 42);
+    assert_eq!(tried, ["direct", "smtp2go"]);
+    assert!(
+        choose_route::<()>("direct", Some("smtp2go"), |r| {
+            assert_eq!(r, "direct");
+            Err(NoMail.into())
+        })
+        .is_err()
+    );
+    assert!(choose_route::<()>("direct", None, |_| Ok(None)).is_err());
+    Ok(())
 }

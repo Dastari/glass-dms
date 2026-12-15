@@ -1,7 +1,20 @@
 import { createClient, createHttpNetwork } from "graphql-orm-client";
 import { graphql } from "./graphql/generated";
 
+export type SwipeAction = "read" | "flag" | "archive" | "trash" | "none";
+export type SwipeSettings = Record<
+  "left" | "right" | "leftExtra" | "rightExtra",
+  SwipeAction
+> & { full: boolean };
+export const defaultSwipes: SwipeSettings = {
+  left: "trash",
+  leftExtra: "flag",
+  right: "read",
+  rightExtra: "none",
+  full: true,
+};
 export interface Session {
+  swipes?: SwipeSettings | null;
   snapshotKey?: number[];
   sendDelay?: number;
   confirmReactions?: boolean;

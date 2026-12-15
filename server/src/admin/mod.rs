@@ -100,7 +100,10 @@ pub fn handle(app: &App, u: &User, d: Value, files: Vec<Upload>) -> Response {
     let action = field(&d, "action");
     match apply(app, u, &d, files) {
         Ok(v) => {
-            if !matches!(action, "summary" | "queue" | "activity") {
+            if !matches!(
+                action,
+                "summary" | "queue" | "activity" | "dns-detect" | "smtp-view"
+            ) {
                 engine::record(&u.email, "Administration", action);
                 eprintln!("Admin {} completed {}", u.email, action);
             }

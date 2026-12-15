@@ -33,6 +33,17 @@ fn appearance(db: &Connection, email: &str, body: &Value) -> Result<Response> {
 }
 
 pub fn handle(app: &App, primary: &User, body: &Value) -> Result<Response> {
+    if field(body, "action") == "swipes" {
+        let value = &body["swipes"];
+        if !valid_swipes(value) {
+            return Ok(error(400, "Invalid swipe actions."));
+        }
+        storage::account(&primary.owner)?.execute(
+            "INSERT OR REPLACE INTO swipe_preferences VALUES(?,?)",
+            params![primary.email, value.to_string()],
+        )?;
+        return Ok(Json(json!({"swipes":value})).into_response());
+    }
     if field(body, "action") == "send-delay" {
         let Some(delay @ (0 | 5 | 10 | 20 | 30)) = body["sendDelay"].as_i64() else {
             return Ok(error(400, "Choose a valid Undo Send delay."));
@@ -156,4 +167,33 @@ pub fn send_delay(user: &User) -> Result<i64> {
         )
         .optional()?
         .unwrap_or(10))
+}
+
+fn valid_swipes(v: &Value) -> bool {
+    v.as_object().is_some_and(|m| m.len() == 5)
+        && v["full"].is_boolean()
+        && ["left", "right", "leftExtra", "rightExtra"]
+            .iter()
+            .all(|k| matches!(field(v, k), "read" | "trash" | "archive" | "flag" | "none"))
+}
+pub fn swipes(user: &User) -> Result<Option<Value>> {
+    if !engine::enabled() {
+        return Ok(None);
+    }
+    let value: Option<String> = storage::account(&user.owner)?
+        .query_row(
+            "SELECT actions FROM swipe_preferences WHERE email=?",
+            [&user.email],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(value.map(|s| serde_json::from_str(&s)).transpose()?)
+}
+#[test]
+fn validate_swipes() {
+    let mut v =
+        json!({"left":"trash","right":"read","leftExtra":"flag","rightExtra":"none","full":true});
+    assert!(valid_swipes(&v));
+    v["left"] = json!("purge");
+    assert!(!valid_swipes(&v));
 }

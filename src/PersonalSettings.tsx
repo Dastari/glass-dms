@@ -32,9 +32,106 @@ import {
 import { Mailboxes, ConnectionDetails } from "./Mailboxes";
 import { MailboxSettings } from "./MailboxSettings";
 import { Sources } from "./Sources";
-import { api, type Session } from "./api";
+import {
+  api,
+  type Session,
+  defaultSwipes,
+  type SwipeSettings,
+  type SwipeAction,
+} from "./api";
 import { useAppearanceSync, useDarkMail } from "./accountAppearance";
 
+function SwipePreferences({ session }: { session: Session }) {
+  const client = useQueryClient();
+  const current = session.swipes ?? defaultSwipes;
+  const save = useMutation({
+    mutationFn: (swipes: SwipeSettings) =>
+      api<{ swipes: SwipeSettings }>("preferences", {
+        action: "swipes",
+        swipes,
+      }),
+    onSuccess: async ({ swipes }) => {
+      await client.cancelQueries({ queryKey: ["session"] });
+      client.setQueryData<Session>(["session"], (s) =>
+        s?.primaryEmail === session.primaryEmail ? { ...s, swipes } : s,
+      );
+    },
+  });
+  const choices: Record<SwipeAction, string> = {
+    read: "Read / unread",
+    flag: "Flag / unflag",
+    archive: "Archive / inbox",
+    trash: "Trash / delete",
+    none: "None",
+  };
+  return (
+    <>
+      {(["left", "right"] as const).map((side) => {
+        const extra = side === "left" ? "leftExtra" : "rightExtra";
+        return (
+          <div key={side}>
+            {([side, extra] as const).map((key) => {
+              const label =
+                "Swipe " + side + (key === side ? "" : " · second action");
+              return (
+                <SettingRow
+                  key={key}
+                  label={label}
+                  control={
+                    <Select
+                      aria-label={label}
+                      value={current[key]}
+                      disabled={
+                        save.isPending ||
+                        (key === extra && current[side] === "none")
+                      }
+                      options={Object.entries(choices)
+                        .filter(
+                          ([v]) =>
+                            key === side || v === "none" || v !== current[side],
+                        )
+                        .map(([value, label]) => ({ value, label }))}
+                      onValueChange={(v) => {
+                        if (v)
+                          save.mutate({
+                            ...current,
+                            [key]: v,
+                            ...(key === side &&
+                            (v === current[extra] || v === "none")
+                              ? { [extra]: "none" }
+                              : {}),
+                          });
+                      }}
+                    />
+                  }
+                />
+              );
+            })}
+          </div>
+        );
+      })}
+      <SettingRow
+        label="Full swipe"
+        description="Run the first action immediately on a long swipe. Turn off to always reveal buttons."
+        control={
+          <Switch
+            aria-label="Full swipe"
+            checked={current.full}
+            disabled={save.isPending}
+            onCheckedChange={(full) => save.mutate({ ...current, full })}
+          />
+        }
+      />
+      {save.error && <Notice tone="danger">{save.error.message}</Notice>}
+      <Button
+        disabled={save.isPending}
+        onClick={() => save.mutate(defaultSwipes)}
+      >
+        Restore default swipes
+      </Button>
+    </>
+  );
+}
 function SendDelay({ session }: { session: Session }) {
   const client = useQueryClient();
   const save = useMutation({
@@ -226,6 +323,15 @@ export default function PersonalSettings({
                   <NotificationSetting session={session} />
                   <SendDelay session={session} />
                   <ReactionSetting session={session} />
+                  <SettingRow
+                    label="Swipe actions"
+                    description="Choose the buttons shown when swiping left or right on a phone."
+                    control={
+                      <Button size="sm" onClick={() => setSection("swipes")}>
+                        Customize swipes
+                      </Button>
+                    }
+                  />
                 </>
               )}
               <Button
@@ -287,6 +393,12 @@ export default function PersonalSettings({
         },
         ...(session.native
           ? [
+              {
+                value: "swipes",
+                label: "Swipe actions",
+                icon: <MonitorSmartphone />,
+                content: <SwipePreferences session={session} />,
+              },
               {
                 value: "password",
                 label: "Password",

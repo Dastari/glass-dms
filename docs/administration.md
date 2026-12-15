@@ -10,6 +10,15 @@ The native deployment runs a single Rust process serving the Glass Mail web clie
 4. Add users and aliases, then test delivery on the isolated instance before changing public routing. A hosted domain is considered local even when its public MX still points elsewhere. Messages to missing local recipients may be rejected.
 5. **Back to Mail** returns to the mailbox. User preferences and linked IMAP or POP accounts remain under personal Settings.
 
+## Find a setting
+
+Bookmark a section such as `/admin#domains`, `/admin#delivery` or `/admin#activity`. Right-click a table row or use its three-dot menu for actions on that item.
+
+- **Domains** opens one dialog per domain. Choose DNS & DKIM, Delivery or Sender logo. The Delivery table opens the same dialog at its delivery settings.
+- **Domain services** manages the single server certificate and shared DNS credentials. **Mailbox OAuth** manages provider registrations. **Message analysis** manages provider keys.
+- **Server settings** manages approved import and sync hosts and shows the server’s authentication checks. **Import** accepts files and approved remote sources. Start it from a mailbox row to preselect the destination.
+- **Queue** can retry one held item or all held items. **Activity** groups repeated protocol successes before pagination. Expand a group for its time range, or use **Show individual events**. Right-click a daily total or mailbox storage row to see matching events in the 30-day log.
+
 ## Reset a password
 
 Open **Users and mailboxes** or **Sign-in access**. Right-click the account or open its three-dot menu and select **Reset password**. Check the address, enter your own administrator password, then type the new password twice. Use at least 12 characters. This also works for another administrator without revoking their role. The protected badge still prevents disabling or deleting an administrator.
@@ -47,6 +56,6 @@ For optional automation, create a Cloudflare API token limited to the required a
 
 External delivery is a server-wide switch. Leave it off through migration. **Direct MX** is the initial route on a fresh deployment. Older installations retain their encrypted server-wide route as the default until a domain has its own override.
 
-In **Delivery**, save the SMTP2GO API key **and** SMTP username and password. Select the sender domain, check its status and register only if needed. A single verified email address may not establish domain verification. Glass DMS checks both domain DKIM and return-path verification. Choose **Use SMTP2GO** for that domain. Routing follows the envelope sender on each queue attempt. Changing a route can affect retries. Relay failure does not trigger a direct MX fallback.
+In **Delivery → Configure relay**, save the SMTP2GO API key **and** SMTP username and password. Open the sender domain row, check its status and register only if needed. A single verified email address may not establish domain verification. Glass DMS checks both domain DKIM and return-path verification. Set **First choice** to SMTP2GO for that domain. Routing follows the envelope sender on each queue attempt. Changing a route can affect retries. Fallback is off by default. Enabling it adds the other transport as second choice. Either position requires a verified domain for SMTP2GO. Publish the updated SPF record before sending. Only an unavailable connection before submission can trigger fallback. Authentication errors, enforced MTA-STS failures, null MX and ambiguous DATA acknowledgements do not trigger an immediate second submission. Older versions use the primary route alone.
 
 Before enabling external delivery, review **every** domain. Other domains configured for direct delivery will also be able to send when the switch is enabled. Recheck DNS after changing a route. Check the Queue and Activity sections for failures. Avoid retrying messages blindly after an ambiguous SMTP disconnect.

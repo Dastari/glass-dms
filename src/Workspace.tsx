@@ -3025,6 +3025,15 @@ export function Workspace({
                   />
                 )}
                 <SwipeRow
+                  settings={session.swipes}
+                  archived={role === "archive"}
+                  archive={() =>
+                    void run(() =>
+                      role === "archive"
+                        ? act("move", "INBOX", targetFor(i.id))
+                        : moveRole("archive", targetFor(i.id)),
+                    )
+                  }
                   busy={busy}
                   enabled={phone && !choosing && !isDrafts}
                   seen={i.seen}

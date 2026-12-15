@@ -74,9 +74,37 @@ try {
   assert.ok(["read", "unread"].includes(actions[0].action));
   assert.equal(actions[1].action, "move");
   assert.equal(actions[1].dest, "Trash");
-  await page.unroute("**/api/action");
-  await snap("reset");
 
+  await snap("reset");
+  await button("Mailboxes").tap();
+  await button("Settings").click();
+  await button("Customize swipes").click();
+  const full = page.getByRole("switch", { name: "Full swipe" });
+  const saved = () =>
+    page.waitForResponse(
+      (r) =>
+        r.url().endsWith("/api/preferences") &&
+        r.request().postDataJSON()?.action === "swipes" &&
+        r.ok(),
+    );
+  await Promise.all([saved(), full.click()]);
+  try {
+    await page.reload();
+    await row.waitFor();
+    await swipe(335, (await row.boundingBox()).y + 45, -280);
+    await page.locator(".swipe-trash").waitFor();
+    await swipe(140, (await row.boundingBox()).y + 45, 90);
+  } finally {
+    await button("Mailboxes").tap();
+    await button("Settings").click();
+    await button("Customize swipes").click();
+    await Promise.all([saved(), button("Restore default swipes").click()]);
+    await page.reload();
+    await row.waitFor();
+  }
+
+  assert.equal(actions.length, 2);
+  await page.unroute("**/api/action");
   await row.tap();
   await button("Reply and actions").waitFor();
   await snap("reader");

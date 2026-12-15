@@ -52,6 +52,8 @@ const child = {
 };
 const summary = {
   setupComplete: false,
+  smtpApi: true,
+  smtpUser: true,
   acme: { hostname: "mail.hosted.test", managed: true, provider: "off" },
   domains: [
     {
@@ -61,6 +63,14 @@ const summary = {
       delivery: "direct",
       dkim: "RSA",
       zone: "mail",
+    },
+    {
+      id: "second.test",
+      name: "second.test",
+      enabled: true,
+      delivery: "direct",
+      dkim: "RSA",
+      zone: "second mail",
     },
   ],
   accounts: [child],
@@ -162,7 +172,7 @@ await page.route("**/*", async (route) => {
     case "/api/session":
       return json(session);
     case "/api/push":
-      return json({key:"AA"});
+      return json({ key: "AA" });
     case "/api/preferences":
       return json({ email: address, appearance: null });
     case "/api/behaviour": {
@@ -843,10 +853,23 @@ try {
     .first()
     .waitFor({ state: "hidden" });
   await activity.getByText(box, { exact: true }).first().waitFor();
+  await activity
+    .getByRole("button", { name: "Event log", exact: true })
+    .click();
+  await Promise.all([
+    page.waitForResponse(
+      (r) =>
+        r.url().endsWith("/api/admin") &&
+        r.request().postDataJSON().raw === true,
+    ),
+    activity.getByRole("switch", { name: "Show individual events" }).click(),
+  ]);
   await tab("Domain services").click();
   await page.getByRole("button", { name: "Use GoDaddy" }).click();
   await page.getByRole("button", { name: "Save settings" }).waitFor();
-  await tab("DNS & DKIM").click();
+  await tab("Domains").click();
+  await button("hosted.test").click({ button: "right" });
+  await item("Sender logo").click();
   const logo = page.getByLabel("Logo URL", { exact: true });
   await logo.fill("https://user:pass@hosted.test/logo.svg");
   assert.equal(await page.getByText("Suggested TXT record").count(), 0);
@@ -860,16 +883,37 @@ try {
       { exact: true },
     )
     .waitFor();
+  await button("Done").click();
+  await tab("Delivery").click();
+  await button("second.test").click();
+  await page
+    .getByRole("dialog", { name: "second.test" })
+    .getByRole("switch")
+    .click();
+  await button("Change delivery").click();
+  await page.getByText("Delivery route updated").first().waitFor();
+  assert.deepEqual(operations.pop(), {
+    action: "route",
+    mode: "direct",
+    domain: "second.test",
+    fallback: true,
+  });
+  await button("Done").click();
   await tab("Mailbox OAuth").click();
   assert.equal(
-    await page.getByLabel("Redirect URI", { exact: true }).inputValue(),
+    await page
+      .getByLabel("Redirect URI", { exact: true })
+      .and(page.locator("input"))
+      .inputValue(),
     base + "api/oauth-callback",
   );
   await page
     .getByLabel("Google client ID", { exact: true })
+    .and(page.locator("input"))
     .fill("example-client");
   await page
     .getByLabel("Google client secret", { exact: true })
+    .and(page.locator("input"))
     .fill("example-secret");
   await button("Save settings").click();
   await page.getByText("Settings saved").first().waitFor();

@@ -347,7 +347,7 @@ async fn route(app: Arc<App>, ip: IpAddr, op: String, args: Map, req: Request) -
                 "protocol":user.protocol,
                 "identity":user.identity,
                 "primaryEmail":session.primary.email,
-                "sendDelay":preferences::send_delay(&session.primary)?,
+                "swipes":preferences::swipes(&session.primary)?, "sendDelay":preferences::send_delay(&session.primary)?,
                 "confirmReactions":preferences::confirm_reactions(&session.primary)?,
                 "providers":decisions::providers(),
                 "oauth":oauth::providers(),

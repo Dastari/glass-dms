@@ -28,9 +28,21 @@ pub(crate) fn dashboard(db: &Connection, input: &Value) -> Result<Value> {
     // User input is a literal substring, including % and _ in addresses.
     const FILTER: &str = "FROM activity WHERE ?1='' OR instr(lower(event),lower(?1))>0
         OR instr(lower(mailbox),lower(?1))>0 OR instr(lower(detail),lower(?1))>0";
-    let total: i64 = db.query_row(&format!("SELECT count(*) {FILTER}"), [q], |row| row.get(0))?;
+    // Fold routine successes before pagination. Never merge failed attempts,
+    // interactive web sessions, deliveries or changes to settings.
+    let source = if input["raw"] == true {
+        format!("SELECT id,at,mailbox,event,detail,bytes,1 AS repeats,at AS first_at {FILTER}")
+    } else {
+        format!("SELECT max(id) AS id,max(at) AS at,mailbox,event,detail,sum(bytes),count(*),min(at)
+          {FILTER} GROUP BY mailbox,event,detail,CASE WHEN
+          (event='Sign-in' AND detail IN ('IMAP','SMTP','POP3')) OR event='Local connection'
+          OR (event='Administration' AND detail='dns-detect') THEN -1-activity.at/300 ELSE activity.id END")
+    };
+    let total: i64 = db.query_row(&format!("SELECT count(*) FROM ({source})"), [q], |row| {
+        row.get(0)
+    })?;
     let listing = format!(
-        "SELECT id,at,mailbox,event,detail,bytes {FILTER}
+        "SELECT * FROM ({source})
           ORDER BY at DESC,id DESC LIMIT 50 OFFSET ?2"
     );
     let events = db
@@ -42,7 +54,7 @@ pub(crate) fn dashboard(db: &Connection, input: &Value) -> Result<Value> {
                 "mailbox": row.get::<_,String>(2)?,
                 "event": row.get::<_,String>(3)?,
                 "detail": row.get::<_,String>(4)?,
-                "bytes": row.get::<_,i64>(5)?
+                "bytes": row.get::<_,i64>(5)?, "repeats":row.get::<_,i64>(6)?, "firstAt":row.get::<_,i64>(7)?
             }))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -107,5 +119,19 @@ fn usage_and_rolling_counts_are_independent_of_event_search_and_paging() -> Resu
         assert_eq!(filtered["events"][0]["event"], "old");
         assert_eq!(filtered["counts"], all["counts"]);
     }
+    Ok(())
+}
+
+#[test]
+fn group_connections_before_paging() -> Result<()> {
+    let db = open_db(":memory:")?;
+    db.execute_batch(include_str!("engine/schema.sql"))?;
+    db.execute_batch("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1000)
+ INSERT INTO activity(mailbox,event,detail,bytes) SELECT 'a@test','Sign-in','IMAP',0 FROM n;
+ INSERT INTO activity(mailbox,event,detail,bytes) VALUES('b@test','Sign-in','IMAP',0),('a@test','Sign-in failed','IMAP',0),('a@test','Sign-in failed','IMAP',0);")?;
+    let result = dashboard(&db, &json!({}))?;
+    assert_eq!(result["total"], 4);
+    assert_eq!(result["events"][3]["repeats"], 1000);
+    assert_eq!(dashboard(&db, &json!({"raw":true}))?["total"], 1003);
     Ok(())
 }

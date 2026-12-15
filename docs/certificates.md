@@ -4,7 +4,7 @@ Glass DMS can renew one mail hostname with Let's Encrypt DNS-01. A Linux host ti
 
 ## Choose the DNS host
 
-Start the [native service](../README.md) with its initial certificate. Sign in as an administrator over HTTPS or a private tunnel. Open **Administration → Domain services** and select the hosted zone. Glass DMS asks Google Public DNS for its public nameservers. It suggests GoDaddy or Cloudflare when all returned names match that provider. Custom nameservers, mixed results or a subdomain without its own delegation may require manual selection. The registrar may differ from the DNS host.
+Start the [native service](../README.md) with its initial certificate. Sign in as an administrator over HTTPS or a private tunnel. Open **Administration → Domain services** to check the most specific hosted zone matching the certificate hostname. For other zones, open **Domains** and choose the domain. Glass DMS asks Google Public DNS for its public nameservers. It suggests GoDaddy or Cloudflare when all returned names match that provider. Custom nameservers, mixed results or a subdomain without its own delegation may require manual selection. The registrar may differ from the DNS host.
 
 Choose the renewal provider for the TLS hostname and save the corresponding credential once.
 

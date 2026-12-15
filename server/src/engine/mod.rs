@@ -181,7 +181,9 @@ fn authenticate(email: &str, pass: &str, ip: IpAddr, protocol: &str) -> Result<S
     }
     let hash =
         verify_account(&email, pass).inspect_err(|_| record("", "Sign-in failed", protocol))?;
-    record(&email, "Sign-in", protocol);
+    if !ip.is_loopback() || !matches!(protocol, "IMAP" | "POP3") {
+        record(&email, "Sign-in", protocol);
+    }
     if let Some(a) = ATTEMPTS
         .lock()
         .unwrap()
@@ -363,13 +365,22 @@ fn upgrade_preserves_signing_identity_and_route() -> Result<()> {
     let blob: Vec<u8> = db.query_row("SELECT dkim FROM domains", [], |r| r.get(0))?;
     assert_ne!(blob, legacy);
     assert_eq!(config::open(b"dkim/test", &blob)?, legacy);
-    outbound::set_mode(&db, "glass.test", "direct")?;
+    outbound::set_mode(&db, "glass.test", "direct", false)?;
     assert_eq!(outbound::mode(&db, "GLASS.TEST")?, "direct");
     assert_eq!(outbound::mode(&db, "relay.example.org")?, "smtp2go");
     db.execute("DELETE FROM settings WHERE key='delivery'", [])?;
-    outbound::set_mode(&db, "relay.example.org", "smtp2go")?;
+    outbound::set_mode(&db, "relay.example.org", "smtp2go", true)?;
     assert_eq!(outbound::mode(&db, "relay.example.org")?, "smtp2go");
     assert_eq!(outbound::mode(&db, "other.test")?, "direct");
+    assert_eq!(
+        outbound::fallback(&db, "relay.example.org", "smtp2go")?,
+        Some("direct")
+    );
+    assert_eq!(outbound::fallback(&db, "other.test", "direct")?, None);
+    outbound::set_mode(&db, "relay.example.org", "direct", true)?;
+    assert!(outbound::uses_relay(&db, "relay.example.org")?);
+    outbound::set_mode(&db, "relay.example.org", "direct", false)?;
+    assert!(!outbound::uses_relay(&db, "relay.example.org")?);
     db.execute("UPDATE domains SET name='other'", [])?;
     assert!(protect_settings(&db).is_err());
     Ok(())

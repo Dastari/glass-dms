@@ -266,7 +266,7 @@ pub fn apply(app: &App, u: &User, d: &Value, files: Vec<Upload>) -> Result<Value
             let (_, hosting) = records(
                 &name,
                 &config::open(format!("dkim/{name}").as_bytes(), &key)?,
-                engine::outbound::mode(&db, &name)? == "smtp2go",
+                engine::outbound::uses_relay(&db, &name)?,
             )?;
             return cloudflare::configure(d, &name, hosting).map_err(|e| {
                 match e.to_string().as_str() {
@@ -296,17 +296,18 @@ pub fn apply(app: &App, u: &User, d: &Value, files: Vec<Upload>) -> Result<Value
     {
         let (domain, enabled, key) = row?;
         let mode = engine::outbound::mode(&db, &domain)?;
+        let fallback = engine::outbound::fallback(&db, &domain, &mode)?;
         let zone = if op == "summary" {
             records(
                 &domain,
                 &config::open(format!("dkim/{domain}").as_bytes(), &key)?,
-                mode == "smtp2go",
+                mode == "smtp2go" || fallback.is_some(),
             )?
             .0
         } else {
             String::new()
         };
-        domains.push(json!({"id":domain,"name":domain,"enable":enabled,"enabled":enabled,"dkim":"RSA 2048","delivery":mode,"zone":zone}));
+        domains.push(json!({"id":domain,"name":domain,"enable":enabled,"enabled":enabled,"dkim":"RSA 2048","delivery":mode,"fallback":fallback,"zone":zone}));
         keys.push(json!({"domainId":domain,"selector":"glass","stage":"active"}));
     }
     let verify = |domain: &str| -> Result<()> {
@@ -408,7 +409,7 @@ pub fn apply(app: &App, u: &User, d: &Value, files: Vec<Upload>) -> Result<Value
                 !domains.iter().any(|v| v["name"] == name),
                 "duplicate domain"
             );
-            if engine::outbound::mode(&db, &name)? == "smtp2go" {
+            if engine::outbound::uses_relay(&db, &name)? {
                 verify(&name)?
             }
             engine::domain(&db, &name)?;
@@ -419,7 +420,7 @@ pub fn apply(app: &App, u: &User, d: &Value, files: Vec<Upload>) -> Result<Value
                 enable || !u.email.to_lowercase().ends_with(&format!("@{name}")),
                 "own domain"
             );
-            if enable && engine::outbound::mode(&db, &name)? == "smtp2go" {
+            if enable && engine::outbound::uses_relay(&db, &name)? {
                 verify(&name)?
             }
             ensure!(
@@ -524,7 +525,11 @@ pub fn apply(app: &App, u: &User, d: &Value, files: Vec<Upload>) -> Result<Value
             ensure!(domains.iter().any(|v| v["name"] == name), "unknown domain");
             let next = field(d, "mode");
             ensure!(matches!(next, "smtp2go" | "direct"));
-            if next == "smtp2go" {
+            let backup = d
+                .get("fallback")
+                .map_or(Some(false), Value::as_bool)
+                .context("invalid fallback")?;
+            if next == "smtp2go" || backup {
                 ensure!(
                     configured("SMTP2GO_API_KEY")
                         && configured("SMTP2GO_USERNAME")
@@ -533,7 +538,7 @@ pub fn apply(app: &App, u: &User, d: &Value, files: Vec<Upload>) -> Result<Value
                 );
                 verify(&name)?;
             }
-            engine::outbound::set_mode(&db, &name, next)?;
+            engine::outbound::set_mode(&db, &name, next, backup)?;
         }
         "smtp-add" | "smtp-view" | "smtp-verify" => {
             ensure!(valid_domain(&name), "invalid domain");
@@ -561,7 +566,21 @@ pub fn apply(app: &App, u: &User, d: &Value, files: Vec<Upload>) -> Result<Value
             return Ok(Value::Array(rows));
         }
         "queue-retry" => {
-            db.execute("UPDATE spool SET attempts=0,retry=unixepoch()", [])?;
+            if let Some(id) = d.get("id") {
+                let id = id.as_str().context("queue id")?.parse::<i64>()?;
+                ensure!(
+                    db.execute(
+                        "UPDATE spool SET attempts=0,retry=unixepoch() WHERE id=? AND attempts>=12",
+                        [id]
+                    )? == 1,
+                    "message is not held"
+                );
+            } else {
+                db.execute(
+                    "UPDATE spool SET attempts=0,retry=unixepoch() WHERE attempts>=12",
+                    [],
+                )?;
+            }
         }
         _ => bail!("unknown operation"),
     }

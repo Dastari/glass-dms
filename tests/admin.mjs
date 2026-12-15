@@ -64,12 +64,22 @@ try {
   await tab("Import").click();
   await title("Import");
   await page.getByLabel("Destination folder", { exact: true }).waitFor();
-  await tab("DNS & DKIM").click();
+  await tab("Domains").click();
+  await button("glass.test").click();
   await page.locator(".admin-zone").filter({ hasText: "v=DMARC1" }).waitFor();
-  await tab("Authentication").click();
-  await page.getByText("OpenAI Decisions", { exact: true }).waitFor();
+  await button("Done").click();
+  await tab("Message analysis").click();
+  await page.getByText("OpenAI Decisions API key", { exact: true }).waitFor();
   await tab("Delivery").click();
-  await page.getByText("Direct MX", { exact: true }).waitFor();
+  await page.waitForURL("**/admin#delivery");
+  await page.reload();
+  await button("glass.test").click();
+  const domain = page.getByRole("dialog", { name: "glass.test" });
+  await domain.getByText("Direct MX", { exact: true }).first().waitFor();
+  await domain.getByRole("button", { name: "Done" }).click();
+  await button("Configure relay").click();
+  await page.getByText("SMTP2GO API key", { exact: true }).first().waitFor();
+  await button("Done").click();
   {
     const snapshot = page.waitForResponse(
       (r) =>
@@ -93,14 +103,15 @@ try {
       .getByText("Approved import and sync hosts", { exact: true })
       .waitFor();
     await page
-      .getByText("OpenAI Decisions API key", { exact: true })
+      .getByText("Mail authentication", { exact: true })
       .first()
       .waitFor();
     await button("Save settings").waitFor();
   }
   await button("Back to Mail").click();
   await page.setViewportSize({ width: 390, height: 844 });
-  await button("Administration").click();
+  await button("Account menu").click();
+  await page.getByRole("menuitem", { name: "Server administration" }).click();
   await button("Back to Mail").click();
   await button("Mailboxes").click();
   await button("Settings").click();
