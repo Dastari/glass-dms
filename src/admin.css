@@ -1,0 +1,81 @@
+.admin-stack {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.admin-actions,
+.admin-line {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.admin-line {
+  justify-content: space-between;
+}
+.admin-actions > *:first-child {
+  min-width: 0;
+  flex: 1;
+}
+.admin-editor {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 90dvh;
+}
+.admin-zone {
+  font: 0.83rem/1.6 var(--font-mono);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+  padding: 1rem;
+  background: var(--fill-muted);
+  border-radius: var(--radius-md);
+}
+
+.admin-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  max-width: 100rem;
+  margin: auto;
+  padding: clamp(0.5rem, 2vw, 2rem);
+  gap: 1rem;
+}
+.admin-panel > header {
+  display: flex;
+  gap: 0.7rem;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 1rem;
+}
+.admin-panel > header div {
+  margin-right: auto;
+  min-width: 0;
+  display: grid;
+}
+.admin-panel > header small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-muted);
+}
+.admin-panel .fa-settings {
+  padding-inline: 0;
+}
+.admin-panel .fa-settings .fa-vtabs-content {
+  padding-bottom: 1rem;
+}
+@media (max-width: 600px) {
+  .admin-panel > header > svg,
+  .admin-panel > header small {
+    display: none;
+  }
+  .admin-panel > header {
+    gap: 0.25rem;
+  }
+}

@@ -1,0 +1,264 @@
+# Glass DMS
+
+Glass DMS is the Rust mail server. **Glass Mail** is its web client.
+
+[Administration and DNS](docs/administration.md) · [Migration and cutover](docs/migration.md) · [Updates and rollback](docs/releases.md) · [Storage and recovery](STORAGE.md)
+
+Glass DMS runs IMAP and POP3 clients and a mail server in the same Rust process. The native Docker profile serves the Glass UX web app, accepts SMTP mail, signs submissions and stores mail for IMAP and POP3 clients. TanStack Router and Query manage the React client. The password and browser session implementation uses agql-auth. The server is under development. Keep it in a private test environment pending interoperability, security and delivery testing.
+
+## Run the native sandbox
+
+Use Linux, Docker Compose v2, OpenSSL and Python 3.10 or newer. Run these commands from the project root.
+
+```sh
+python3 scripts/local.py
+python3 scripts/check_local.py
+python3 scripts/check_protocols.py
+python3 scripts/check_restart.py
+python3 scripts/check_admin.py
+```
+
+Open [Glass Mail](http://localhost:8890) and sign in as `admin@glass.test` with the generated secret in `.local-mail/admin.json`. The sandbox binds to loopback and disables external delivery. It uses the `glass-native` Compose project with its own mail and credentials volumes. Check for port conflicts before starting. Use a different project name and free ports when staging beside a live system.
+
+The local checks send test mail and manipulate temporary folders. The administrator test uses a separate disposable container. It imports mail, retrieves mail over both IMAPS and POP3S, checks repeat sync, switches linked mailboxes and verifies that ordinary users cannot administer the server.
+
+## Use a mail app
+
+Open **Account menu → Mailbox settings → Connection details**. On a deployment with a reachable hostname and trusted TLS certificate, choose IMAP, use the full hosted email address and its password for both servers, and enable SMTP authentication. A phone cannot reach the loopback sandbox. The values in the last column are the standard ports to publish on a network deployment.
+
+| Service | Sandbox | Standard port |
+| --- | ---: | ---: |
+| IMAP over TLS | 10993 | 993 |
+| IMAP with mandatory STARTTLS | 10143 | 143 |
+| POP3 over TLS | 10995 | 995 |
+| POP3 with mandatory STLS | 10110 | 110 |
+| SMTP submission over TLS | 10465 | 465 |
+| SMTP submission with mandatory STARTTLS | 10587 | 587 |
+| Incoming SMTP with optional STARTTLS | 10025 | 25 |
+| Autoconfig and Autodiscover over HTTPS | 10443 | 443 |
+
+IMAP supports folder management, subscriptions, search, flags, MIME section downloads, APPEND, UIDPLUS, MOVE, UNSELECT and IDLE. POP3 supports SASL PLAIN over TLS, UIDL, TOP, RETR, DELE and RSET. A clean POP3 QUIT commits pending deletions. Session and message limits include 96 concurrent listener connections and a 25 MiB message limit. There is no claim of complete RFC conformance or physical iPhone testing. This is a single-node server. Internationalized headers, complex nested MIME sections and simultaneous mailbox changes need more coverage.
+
+## Retrieve external mail
+
+Sign in with your Glass Mail email address and password. A hosted primary mailbox opens automatically. A sign-in without a primary mailbox opens a chooser with your linked mailboxes and setup options. To add another later, select **User settings → Linked mailboxes → Add mailbox**.
+
+Open a mailbox row or choose **Configure** to edit its sender details and view connection information without switching inboxes. Each row identifies both the email address and the protocol. Hosted mailboxes also offer mail retrieval and import/export. Use **Reconnect** to update a linked mailbox’s credentials. The row menu lets you switch to the mailbox or unlink it. Unlinking keeps mail on the provider’s server. The primary mailbox cannot be unlinked.
+
+- **Gmail or Microsoft 365** opens the configured provider’s consent screen. Choose IMAP or POP3 and enter the mailbox address first. A successful connection opens the mailbox and enables SMTP submission when the provider permits it. Your Glass Mail sign-in remains separate.
+- **Existing** connects an address on this server using the mailbox password.
+- **External** (or **External with password**) connects a provider by IMAP or POP3. You can use your sign-in email here. Select an approved incoming server, then enter your provider password or app password. The username defaults to your email. Choose **Receive only** or select an approved SMTP server that accepts the same credentials. Connections use implicit TLS with default ports 993 for IMAP, 995 for POP3 and 465 for SMTP. This option appears when an administrator approves servers.
+- **Create** sets up a hosted mailbox. Pick an assigned domain, choose a mailbox name and set a password of at least 12 characters. The domain list only includes active domains granted to your sign-in.
+
+### Configure Gmail and Microsoft 365
+
+In **Administration → Mailbox OAuth**, copy the redirect URI for the browser origin where users access Glass Mail. Register it exactly, including `/api/oauth-callback` and any port. Use HTTPS in deployments. The loopback sandbox uses `http://localhost:8890/api/oauth-callback`. Users must open Glass Mail at the same origin.
+
+- **Google**. Register a [web application OAuth client](https://developers.google.com/identity/protocols/oauth2/web-server), configure the consent screen and add test users during testing. [Gmail’s IMAP, POP and SMTP protocols](https://developers.google.com/workspace/gmail/imap/xoauth2-protocol) require the full `https://mail.google.com/` scope. Public applications may need Google verification.
+- **Microsoft**. [Register a Microsoft Entra application](https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app) with a web redirect and a multitenant audience compatible with the common endpoint. Create a client secret and copy its value. Use [delegated Exchange permissions](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth). Glass Mail requests `offline_access`, `SMTP.Send` and either `IMAP.AccessAsUser.All` or `POP.AccessAsUser.All`. Tenant policy must permit the selected protocols and SMTP AUTH for sending.
+
+Save the corresponding client ID and secret in **Mailbox OAuth**. The form stores encrypted credentials and exposes only their configured status after saving. Users can authorize or reconnect a mailbox under **User settings → Linked mailboxes**. Glass Mail uses fixed provider endpoints for OAuth. Scheduled retrieval and the import tool still require password credentials. To revoke consent, remove Glass Mail in the provider’s connected apps settings as well as unlinking the mailbox here.
+
+### Scheduled retrieval into a hosted mailbox
+
+To collect mail in a hosted folder instead of switching to the provider’s mailbox, use scheduled retrieval. Add trusted source hosts in **Server administration → Server settings**. IMAP defaults to port 993 and POP3 to port 995. Both use implicit TLS and require a trusted certificate for the source hostname. A host with a custom port can be listed as `host:port` for scheduled retrieval. Open **Account menu → Mailbox settings → Mail retrieval**. Choose IMAP or POP3, select the source host, supply credentials and choose a local destination. IMAP also requires a source folder. Add another mapping for each additional folder. Use INBOX as the destination to receive mail in the normal inbox on all devices.
+
+The background IMAP client opens the source folder read-only and retrieves full messages with BODY.PEEK. It copies initial flags and dates and keeps local messages after the source goes offline. IMAP tracks UIDVALIDITY and UID. POP3 retrieval requires UIDL and copies the source inbox without deleting the originals. Both clients check every five minutes, work in batches of 100 and retry failures after ten minutes. Upstream flag changes and deletions do not propagate. A UIDVALIDITY change or removing and re-adding a mapping can cause duplicate copies. Re-entering credentials for an existing mapping preserves its history. Source credentials are encrypted with a separate 32-byte key. Protect that key independently of the mail database.
+
+### Switching mailboxes
+
+Expand a mailbox in the sidebar to open one of its folders. The account menu also switches mailboxes. Switching affects all tabs in this browser. Each mailbox has its own folders, cache, attachments and drafts. Your Glass Mail password protects linked credentials. **From** lets you send from a connected mailbox while reading another one. IMAP saves a sent copy in the sender’s mailbox.
+
+## Deploy a private test server
+
+Copy `.env.example` to a private `.env`. Set `MAIL_HOST`, `GLASS_BOOTSTRAP_EMAIL` and `GLASS_KEYS` for deployment. Place a PEM certificate chain in `cert.pem`, its unencrypted PKCS#8 key in `key.pem`, a strong initial password in `password`, and 32 random binary bytes in `sync.key` in the private keys directory outside the build context. Keep each file private. The bootstrap password is read only when creating the first account.
+
+```sh
+docker compose -p glass-dms -f compose.yaml -f compose.native.yaml build webmail
+docker compose -p glass-dms -f compose.yaml -f compose.native.yaml run --rm --no-deps provision
+docker compose -p glass-dms -f compose.yaml -f compose.native.yaml up -d --force-recreate webmail
+```
+
+Use a separate project name for each installation. Reprovision and recreate the service after renewing certificates. Set the bind address and port variables in `compose.native.yaml` for the intended network. Use a trusted TLS certificate covering the mail hostname and discovery names. Route the discovery hostnames to port 10443 and reverse proxy the browser app on port 8890 through HTTPS. Discovery serves `/mail/config-v1.1.xml`, `/.well-known/autoconfig/mail/config-v1.1.xml` and `/autodiscover/autodiscover.xml`. For webmail against an existing provider, use the same build, provision and start sequence with only `compose.yaml` and a different project name. Set `MAIL_HOST` to that provider and leave `GLASS_ADMINS` empty. Only `sync.key` is needed in `GLASS_KEYS` for that profile.
+
+## Three settings scopes
+
+Open the account menu in the mail header.
+
+| Section | Scope | Controls |
+| --- | --- | --- |
+| Server administration | All hosted accounts, administrators only | Users and mailboxes, admin grants, domains, aliases, quotas, DNS, DKIM, delivery, queue, migration, provider credentials and approved hosts |
+| User settings | Primary sign-in, across linked mailboxes | Appearance, linked accounts, password changes, import and export shortcut |
+| Mailbox settings | Currently selected mailbox | Display name, Reply-To, signature, connection details, scheduled retrieval, EML and mbox import and mbox export |
+
+To create a login for an existing email address, open **Server administration → Sign-in access → New sign-in**. Set a separate Glass Mail password and choose the hosted domains the user may create mailboxes under. Removing a domain grant stops sending and receiving for associated hosted mailboxes while preserving access to earlier messages. For a user who needs a hosted primary mailbox at sign-in, use **Users and mailboxes → New user** instead.
+
+Right-click a sign-in or mailbox row or open its ellipsis menu to **Disable**, **Enable** or **Delete** it. Disable retains stored mail. Delete permanently removes local data and requires typing the complete address. External provider data stays at the provider. Remove owned mailboxes before deleting their owner. You cannot disable or delete your own account or an administrator. Revoke another administrator’s role before managing that account.
+
+Switching the active mailbox preserves the primary user’s appearance. External mailboxes have sender details in mailbox settings. Connection details, scheduled retrieval and transfer tools apply to hosted mailboxes. Both the primary account and active mailbox must have an administrator grant for administration to appear. The last enabled administrator is protected. A self-service password change signs out active sessions and re-encrypts accessible linked credentials. An administrator reset may require reconnecting linked accounts.
+
+**Import and export** operates on one hosted folder at a time. An import accepts up to 100 EML or mbox files, 1,000 messages and 25 MiB including upload overhead. Folder exports stream mboxrd data and preserve message content. IMAP flags and local POP cache folders are separate. Exported files contain readable mail.
+
+## Administration and delivery
+
+Open **Account menu → Server administration** or visit `/admin`. The setup wizard guides administrators through their first domain. On first use the server seeds administrator roles from `GLASS_ADMINS`, falling back to the bootstrap account. Subsequent authorization uses stored grants. Manage accepted domains, create mailboxes, set quotas, configure aliases, reset passwords, import messages, inspect DNS records and retry queued deliveries. The native profile generates a separate 2048-bit RSA DKIM key per domain. Publish the records shown in **DNS & DKIM**, check public DNS independently and configure address and reverse DNS records. The sample DMARC policy starts in monitoring mode. Incoming SMTP evaluates SPF, DKIM and DMARC. A DMARC failure with a reject policy is refused and quarantine routes to Junk.
+
+In **Delivery**, save the SMTP2GO API key, username and password. Select a hosted sender domain. Verify its DKIM and return path before choosing **Use SMTP2GO**. Other domains keep their existing route. Direct MX is the initial route. Enable **External delivery** only when the server is ready. The local sandbox keeps delivery local. Saved changes apply to later attempts without restarting the server. Secret inputs report whether a value exists and accept replacements. Clearing a value overrides a deployment default. Restoring deployment settings removes the override.
+
+Direct delivery checks recipient [MTA-STS policies](https://www.rfc-editor.org/rfc/rfc8461.html) and retains unexpired cached policies when refresh fails. Enforce mode requires an authorized MX and authenticated STARTTLS. Testing mode does not enforce delivery restrictions. TLS reporting is pending. SMTPUTF8 and 8BITMIME are negotiated when required. An ambiguous remote acknowledgement may still cause duplicate delivery on retry.
+
+The queue holds permanent failures immediately, including nonexistent domains and null MX records. Temporary failures get up to twelve attempts over about four and a half days. A held message generates a delivery report in the local sender’s inbox if space permits. The retry button reschedules the queue, including held messages. If the remote server accepted mail but the connection failed before confirmation, retrying can deliver a duplicate. Public delivery, SMTP2GO credentials, remote bounce processing, IPv6 MX delivery, public MTA-STS interoperability, spam filtering, production abuse controls and real-device compatibility still need work or validation. Do not rely on this build as a public MX.
+
+SQLCipher protects the hosted mail database, queue, search index, session registry and separate account caches. Sensitive fields also retain their existing encryption. **Keep the original 32-byte `sync.key` backed up separately.** Losing it prevents recovery. See [storage migration, verification and recovery](STORAGE.md) before upgrading an existing installation. The first startup converts plaintext databases before accepting connections.
+
+Browser sessions last up to 24 hours from sign-in and survive container restarts. The first upgrade from in-memory sessions requires a new sign-in. Logout, password changes and disabled domains revoke access. Mailbox credentials in the session store require the browser cookie to decrypt. Use HTTPS and secure cookies outside the private sandbox.
+
+## Appearance and mailbox actions
+
+Right-click a message or an address in the message header to block or unblock a sender. Choose **Block sender** for the current mailbox or **Block across all my mailboxes** for every mailbox under your sign-in. Manage both lists under **Blocked senders** in mailbox settings. Each list matches the exact From address, ignoring case. If both lists contain an address, remove it from both to unblock it. A red ban icon marks blocked senders. Their messages fade and blur in the list and open normally in the reader.
+
+Under **Behaviour**, choose whether to move new blocked mail to Junk or silently delete it. Both actions are off by default. Existing stored messages stay in place. Hosted delivery applies the rule on arrival. Linked IMAP checks up to 50 new messages per Inbox sync and changes the provider mailbox itself. Permanent deletion requires UIDPLUS. POP3 applies rules at first retrieval and leaves the provider copy alone. **Move spam to Junk** applies when you process Inbox messages and the spam score reaches 70%. Enabling it does not send mail for analysis automatically.
+
+### Activity and storage
+
+**Administration → Activity** shows a searchable 30-day event history, totals by event for the last 24 hours, queue depth and storage by hosted mailbox. Use it to check login attempts, message changes, delivery, outgoing retries, administration and rule processing. Protocol sign-ins include connections made by webmail. Events begin when the feature is installed. They contain operational metadata such as addresses, event types and sizes. Keep access restricted to administrators. This history is for troubleshooting and does not capture every request or protocol command.
+
+**Settings → Linked mailboxes → Configure → Storage** shows message counts, unread counts and message sizes. Hosted totals count the raw messages against the mailbox quota. Linked IMAP and POP totals cover locally cached data only. Database overhead and free space are excluded.
+
+### Install Glass Mail and reloads
+
+Open Glass Mail over HTTPS or localhost in an installable browser and choose Install or Add to Home Screen. A service worker caches the public application shell and versioned assets. It checks for a release on launch, periodically while visible and when returning to the app. The **Reload** toast activates a waiting version. Close dialogs and finish pending sends first. The app dismisses an open composer through the normal draft save path.
+
+On a warm start, Glass Mail authenticates first, then displays saved folder counts and up to eight recent first pages of 50 newest messages while fetching live data. These AES-GCM encrypted IndexedDB snapshots have a combined 2 MiB budget and a 24-hour freshness limit. The session and active mailbox determine the key. A reload without connectivity shows a reconnect screen. Signing out clears the snapshot. Full message bodies, attachments, composer drafts, searches and credentials are excluded. The browser can evict cached data at any time. The server remains the authoritative store.
+
+### Mail flow and mailbox navigation
+
+Right-click a message and choose **Mail flow** to inspect the sender’s Date and the Received lines in transit order. Select a server to jump to its activity, expand its headers or choose **Copy headers**. Each time is shown in your local zone. The last recorded hop may precede actual delivery. Header position alone cannot establish which server added or authenticated a field. The diagram shows up to 100 hops. For headers larger than 512 KiB use **View source**.
+
+Use the chevron beside a mailbox to show or hide folders. Right-click its address or use **…** for mailbox settings, rules and processing.
+
+### Incoming rules
+
+Open **Settings → Linked mailboxes**, configure a mailbox and choose **Rules**. Enabled rules run from top to bottom on new Inbox deliveries. Blocked-sender routing runs first. Choose **all** or **any** conditions on sender, To, Cc, Reply-To, subject, message text, attachment filename or message size. Enter sizes such as `10 MB` or `1.5 MiB`. Bare numbers are bytes. Leave conditions empty for all senders. Text comparisons ignore case.
+
+Right-click a message, selection or physical folder and choose **Run rules** to apply the enabled rules to existing mail. Review the count and confirm. **Stop** prevents subsequent messages from being processed. The current action may finish. Keep this tab open. Each run uses the original folder and message identifiers and stops on a rule revision change. Running rules again can repeat copies or GlassAI calls. Permanent deletion cannot be reversed. **Process** remains a separate classification action.
+
+Select a step in the decision tree to edit it. The summary at the bottom describes conditions, branches and actions as you edit.
+
+Use **Safe senders** in mailbox settings to list individual addresses or exact domains for this mailbox or all mailboxes under your sign-in. Subdomains need their own entries. VIP and safe senders skip automatic GlassAI questions. Ordinary rules, blocked-sender handling and manual **Process** still apply. The From address alone does not prove identity.
+
+Choose **Then → Add action → Ask GlassAI** to choose actions by answer. An administrator must configure the provider first. Only matching mail goes to GlassAI. The request includes the question, answer choices, sender, Reply-To, subject and up to 12,000 body characters. It excludes attachment contents. Choose Yes and No for a binary question or supply named choices. The winning answer must exceed its threshold. Exactly 80% does not pass an 80% threshold. Empty actions continue to the next rule.
+
+- For games mail, ask “Is this related to computer games?” with no conditions. On Yes above 80%, move to the existing Games folder. Leave No empty.
+- For a subject containing “Steam Sale”, ask which game the message concerns. Give GlassAI four choices. Move Grand Theft Auto to Trash, flag Star Citizen, leave Skyrim unchanged and move Other to Junk. Place this rule above a general games rule. Add **Stop processing rules** to outcomes that should bypass later rules.
+
+Flag, unflag, mark read or unread and copy can be combined. A move, archive, Junk, Trash, permanent deletion or stop ends the chain. For **Move** or **Copy**, choose a mailbox and then a folder. Re-save rules that use a linked mailbox after reconnecting it. Removing access prevents new transfers. POP actions affect the local copy and leave the upstream message alone. Renaming a destination requires updating its rules. Permanent deletion skips Trash and has no undo. Prefer Trash when using probabilistic decisions.
+
+Hosted SMTP and scheduled imports into Inbox enqueue work in the delivery transaction. Linked IMAP applies rules on Inbox sync to new UIDs, up to 50 messages per scan and 25 MiB per message. POP applies them on first retrieval to the local copy. Edits do not rerun rules against history. GlassAI failure leaves the original in place. Transfers between hosted mailboxes use one transaction. Across stores, a move writes the destination first. If a connection drops, a copy can remain in both places. Check both before retrying. Rule copies do not create new hosted jobs. To prevent routing loops, byte-identical deliveries into a linked IMAP Inbox can skip rules for 30 days after a rule transfer.
+
+### Keyboard
+
+Press **?** or open **Keyboard shortcuts** in the account menu for the full list. F6 cycles panes. Use arrows to navigate, Shift with arrows to select a range, Ctrl/Command+Space to toggle and Ctrl/Command+A to select the page. Delete moves messages to Trash. Shift+Delete asks before permanently deleting the selection. Press / to search and Ctrl/Command+Z to undo a reversible action.
+
+### Cleanup and appearance
+
+**Cleanup** above Settings moves classified Inbox messages to Junk. Spam and Phishing are selected by default. Use the chevron to choose categories for this mailbox in this browser. Right-click a custom folder and choose **Cleanup** to apply the same rules there. Cleanup checks all pages, ignores search filters and leaves unclassified messages alone. It uses saved results without contacting an AI provider. Use **Process** first to classify new messages.
+
+Open **Appearance** from the palette button on the sign-in page or in the mail header, or from the account menu. Native accounts sync appearance across sessions. Background images remain on the device, scoped to the primary account. Choose Flat or Glass, light, dark or device mode, palette, custom colours, background, material, density, motion, size, shape and fonts. The default uses the Apple system font when available and an optically sized, locally served Inter fallback. The isolated HTML message frame preserves sender formatting on a light canvas.
+
+Compose and reply in the reading pane. The Glass UX rich-text editor supports visual and Markdown editing, formatting, links, lists and editable quotations. Send with Ctrl+Enter or Command+Enter. Recipients get plain-text and HTML alternatives. Bcc stays out of the transmitted headers.
+
+To, Cc and Bcc accept recipient chips. Type a name or address to find previous recipients for the selected From mailbox. Enter, Tab, comma and semicolon commit an address. Bcc expands from the Cc row. Attach files with the paperclip or drop anywhere in the composer. Select a draft thumbnail or filename to preview the file. Use the chip’s remove button or context menu to detach a file.
+
+The paperclip on a message row opens the attachment gallery without marking the message read. From an open message or a draft, select a specific attachment to start there. Use the thumbnail strip to switch between images, PDFs, text, audio and video. Images support zoom, rotation and full screen. PDFs have page and zoom controls. Details shows the filename, type and available size. Unsupported formats can be downloaded.
+
+The menu beside each received filename offers Preview, Download and Print. Printing supports text, images and PDFs up to 100 pages within a 48-megapixel rendering budget. Download larger files and other formats to print in a local application.
+
+**Drafts** combines encrypted autosaves with mailbox drafts. Search checks both. Changes save locally after a short pause. Choose **Dismiss** or open another message, folder or mailbox to save pending edits and close the composer. If the local save fails, the composer stays open. If IMAP sync fails, reopen the local copy in Drafts. **Discard** asks for confirmation before deleting the draft. Saving to IMAP appends the replacement before removing the earlier UID. If the server cannot safely remove that UID, Glass Mail keeps the earlier copy and shows a warning. POP drafts remain in the encrypted account cache. Sidebar counts show unread mail, except Drafts which shows the draft count. Counts refresh on mail actions, window focus and every 30 seconds while active.
+
+The browser tab follows the open folder, message, composer or dialog. Message subjects and account addresses can be visible in the tab.
+
+Large folders load in batches of 50. Scrolling fetches nearby rows and releases distant rows. Drag the scrollbar or use Home and End to jump without loading every intervening page. Ctrl/⌘ + A selects up to 50 messages at a time. Drafts retains explicit pages to merge local autosaves. Ordinary IMAP date order uses sequence ranges after the first page. Initial reconciliation, search, smart folders and text sorting can still examine a whole folder.
+
+Use **Sort messages** to order a folder by arrival (newest or oldest first), sender or subject. Sent and Drafts offer recipient in place of sender. Local draft edits stay grouped above synced drafts. Each folder remembers its own sort order until reload.
+
+**Settings** at the bottom of the sidebar opens your personal settings. Administrators can open server administration with the gear at the top. Sign out from the account menu.
+
+The composer heading and browser tab follow the subject as you type. Replies open above the quote with space for your response.
+
+**Settings → Account → Undo Send** holds composed mail for 10 seconds by default. Choose Off, 5, 10, 20 or 30 seconds. Choose **Unsend** in the toast or press Ctrl/Command+Z outside an editor to cancel the latest pending message. The server saves the draft first. The delay runs in this tab, so keep it open until submission finishes. A suspended tab can delay sending. Leaving before submission leaves a draft. Once submission begins, Unsend cannot recall the message. Reactions have their own confirmation setting.
+
+**Settings → Account → Confirm before sending reactions** defaults to on across your mailboxes. Review the emoji, recipient and subject before choosing **Send reaction**. Turn it off for immediate sending.
+
+Quick reactions send a real email to the single From address, excluding Reply-To, To and Cc. Choose a common emoji in the message menu or reader, or use the picker. This browser remembers the most frequently sent reactions for each account. Messages need a valid Message-ID. Glass Mail uses [RFC 9078](https://www.rfc-editor.org/rfc/rfc9078.html) and displays received reactions in their own message. Other clients may show a plain emoji reply.
+
+Hover over a message to flag it in place of the timestamp. The paperclip above the ellipsis lists attachments without opening the message. Hover over an address in the reader and use the star to add or remove a VIP. **VIP** finds mail from those senders across folders in the active mailbox. The VIP badge counts unread messages. **Flagged** counts every flagged message across folders, including read mail. Searches leave these counts unchanged.
+
+Press Ctrl+Z or Command+Z outside an editor, or choose **Undo** in the account menu, to step back through flag, read status, move and copy actions. Moves and copies need reliable destination identifiers. Transfers between hosted mailboxes support undo. Permanent deletions and external transfers without an undo receipt cannot be reversed. History has no fixed entry limit. It stays in memory for the active workspace and clears on reload or mailbox switch.
+
+Use the ellipsis at the bottom right of a message or the context menu. Ctrl/Command-click toggles selection, Shift-click selects a range and Ctrl/Command+A selects the current page of up to 50 messages. Drag a selection to a visible destination folder or use the toolbar on touch screens.
+
+Expand another mailbox and drag messages onto one of its folders to move them. To keep the originals, choose **Copy to**. Transfers between two hosted IMAP mailboxes commit in one transaction. Other transfers copy the selection before deleting originals. Moving from an IMAP source on this path requires UIDPLUS. If a transfer stops partway through, check the destination for copies before retrying. POP3 transfers operate on the local cache.
+
+Right-click a folder, message or saved draft, long-press it on touch devices, or focus it and press Shift+F10. Message actions target the row you chose. Use **Copy to**, **Move to**, **Sender**, **View source** or **Download original** without first opening the message. The reader’s **More actions** menu offers the same management commands.
+
+Folder menus show information, bulk read status, subfolder creation where supported, and IMAP subscriptions. All selectable folders remain visible regardless of subscription. Renaming a custom folder also renames its descendants. **Empty** on Junk moves its messages to Trash. **Empty bypass Trash** on Junk and **Empty** on Trash permanently delete the folder’s messages after confirmation. Emptying a custom folder also permanently deletes its messages after confirmation. Subfolders are unaffected. **Delete folder** moves a custom folder and its children under Trash by renaming them. A flat server uses a **[Deleted]** prefix. Ctrl/⌘ + Z restores the folder in the current workspace. After reloading, right-click it and choose **Restore folder**. Name conflicts require a rename first. Emptying Trash only removes messages directly in Trash. Use **Delete folder permanently** on a deleted folder to remove it and its contents after confirmation. Remove child folders first. Other mail clients and direct IMAP DELETE operations can still permanently delete folders. Glass Mail protects system folders and asks for confirmation before emptying or deleting a folder.
+
+IMAP changes go through the Rust gateway. Moving uses UID MOVE when advertised, otherwise UID COPY and selective UID EXPUNGE. Emptying a folder and permanent message deletion require UIDPLUS. POP3 folder operations affect the local cache. The client exposes mailbox operations through typed controls and does not accept arbitrary protocol commands.
+
+### Sender logos and BIMI
+
+Under **Administration → Sender logos**, approve the exact domain and a locally verified PNG rendering of its logo (square, static, 16–128 pixels, up to 64 KiB). Check the domain owner and artwork independently. Glass Mail decodes and re-encodes pixels, stores them locally, and never contacts a sender to display a logo. Removing a pin also removes its logo from historical messages.
+
+For new hosted deliveries, Glass Mail records the authenticated author separately from message headers. External SMTP requires one author, an exact passing DKIM signing domain, aligned DKIM under DMARC, and an enforced quarantine or reject policy. Authenticated local submission requires a matching author and Glass Mail signing. Native moves and copies preserve this metadata. Earlier messages, imports, remote provider accounts and IMAP uploads use the normal avatar fallback. A logo identifies an administrator-approved domain and cannot establish whether a message is safe.
+
+For outbound branding, **Administration → DNS & DKIM** generates an optional default BIMI TXT record from a hosted HTTPS SVG Tiny PS URL and optional mark certificate URL. Check [the BIMI implementation guide](https://bimigroup.org/implementation-guide/) before publishing. Enforce DMARC across the organization and subdomains, including all mail. The helper does not publish DNS, verify artwork or validate certificates. Automatic BIMI discovery and certificate validation from the [receiving draft](https://datatracker.ietf.org/doc/html/draft-brand-indicators-for-message-identification-15#section-7) remain outside local pinning.
+
+## Import existing messages
+
+Install the pinned IMAP client with `python3 -m pip install -r scripts/requirements.txt` in a virtual environment. Create the destination account first. Without `--target-host` imports go to the local sandbox. Passwords are prompted or read from `SOURCE_PASSWORD` and `TARGET_PASSWORD`.
+
+```sh
+python3 scripts/import_mail.py user@example.org --target-host mail.example.org --source-host old.example.org --source-user user@example.org
+python3 scripts/import_mail.py user@example.org --target-host mail.example.org --path /backup/Maildir --prefix Imported
+```
+
+The importer reads IMAPS, Maildir++, mbox and individual EML files. It copies messages into matching folders, preserves supported flags and dates, and skips messages marked deleted. Each copy gets an X-Glass-Import-ID header. A repeat run counts matching fingerprints per destination folder, including repeated identical source messages. Run one importer per destination at a time. The source is read-only. Existing unmarked messages cannot be matched by the importer. Account passwords, rules, calendars, contacts and aliases need separate migration.
+
+## Cache and analysis
+
+IMAP headers are cached per account, mailbox, UIDVALIDITY and UID. Opening a message downloads its body and attachments. During a connection interruption an active session can read downloaded messages through the gateway. POP3 keeps a local mailbox keyed by UIDL and leaves messages on the server. POP moves, read status, flags and deletion are local. Back up the cache volume for POP mail and drafts, plus the hosted mail database and keys. Protect volume storage and backups as private mail.
+
+Hosted IMAP search uses an encrypted FTS5 trigram index with a final MIME-aware match. The full matcher covers pending messages, messages over 256 KiB and short queries. Upstream IMAP searches still go to the provider. Offline and POP cache searches cover stored summaries.
+
+Save the Jev API key in **Server administration → Server settings** to enable manual checks. Choose **Process** in the reader toolbar or right-click a message, selection, folder or mailbox. Processing starts immediately with GlassAI. If the provider is unavailable, processing stops without sending data to another provider. Folder and mailbox runs skip messages already checked with that provider and exclude unsynced drafts. Choose **Stop** in the progress notification to stop after the current message. Run Process again to continue a folder or mailbox.
+
+The provider receives the sender, reply address, subject and first 12,000 body characters. Attachments are excluded. Processing preserves unread status. Results are cached per account and model. Category tags appear beside the sender. Urgency, spam and phishing scores of 70% or higher add separate tags. Urgent rows get a subtle highlight. Check **Details** for scores. Processing is manual and leaves messages in their folders.
+
+## Development
+
+The webmail container runs a Rust binary that serves the Vite build. Python is used only for the sandbox, administration, testing and the optional importer. Glass UX provides the login flow, resizable desktop panes, mobile mailbox sheet, lists, toolbar, message controls, composer, file uploads and feedback. The app isolates HTML mail in a sandboxed iframe.
+
+The authenticated GraphQL endpoint at `/api/graphql` exposes folders, message pages and saved drafts. The Rust `graphql-orm` repositories read saved drafts and analysis results from SQLite under the current account. The generated `graphql-orm-client` operations in `src/api.ts` run through TanStack Query. Session handling, protocol operations, draft writes, uploads, downloads, analysis and SMTP submission use the Rust HTTP routes. The browser never receives operator or provider keys.
+
+Run these checks from the project root with Node 24 and rustup. The Rust toolchain is pinned in `rust-toolchain.toml`. Native builds require OpenSSL development headers and pkg-config.
+
+```sh
+npm ci
+npm run generate
+npm run build
+npx glass-ux check-layout src
+cargo test --locked --manifest-path server/Cargo.toml
+```
+
+Regenerate and commit the schema and client after changing the GraphQL types or query documents. The Rust tests use synthetic mail and offline provider responses. The separate loopback checks require the local Docker sandbox.
+
+For the optional Chromium regression test, run `npm ci --prefix tests`, then `(cd tests && npx playwright install chromium)` and `node tests/mail.mjs`. The test checks the sign-in colour and favicon, sends a message with an attachment to the sandbox administrator, downloads it twice, then switches to a mobile viewport and signs out.
+
+Run `node tests/accounts.mjs` after building to test OAuth redirects and administrative account actions against intercepted browser fixtures. The test uses no live provider credentials.
+
+Run `node tests/bulk.mjs` to exercise unread counts, multi-selection and drag and drop. Run `node tests/drafts.mjs` to check draft search, autosave during navigation, failed saves, replacement and folder protection. Run `node tests/setup.mjs` to check first sign-in and mailbox setup against a simulated account API.
+
+With the native sandbox built, run `GLASS_TEST_BROWSER=1 python3 scripts/check_native_admin.py` to exercise sign-in grants, provider links, password rotation, delivery revocation and sidebar drag and drop against a disposable server. Install the Python dependencies from `scripts/requirements.txt` and the Chromium test dependencies first.
+
+Docker and Cargo use the same bundled SQLite via libsqlite3-sys. Review [the dependency patches](server/vendor/README.md) and prerelease IMAP libraries during upgrades. Run `cargo audit --deny warnings --file server/Cargo.lock`, `npm audit` and `npm audit --prefix tests` to recheck the lockfiles. Audit results cover known dependency advisories. They do not certify the implementation or Docker base image.

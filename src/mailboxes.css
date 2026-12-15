@@ -1,0 +1,36 @@
+.mailbox-setup {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-items: safe center;
+  height: 100dvh;
+  padding: clamp(0.75rem, 4vw, 3rem);
+  overflow-y: auto;
+}
+.mailbox-setup-card {
+  display: grid;
+  gap: 1.25rem;
+  width: min(100%, 32rem);
+  min-width: 0;
+}
+.mailbox-setup-card > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+}
+.mailbox-setup-card h1 {
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+}
+.mailbox-setup-card p {
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+.mailbox-new-address {
+  display: grid;
+  gap: 0.6rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+}

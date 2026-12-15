@@ -1,0 +1,42 @@
+# Administer Glass DMS
+
+The native deployment runs a single Rust process serving the Glass Mail web client, mail listeners and administration API. It does not require a second mail server. The optional provider-only profile runs webmail against an existing IMAP or POP service. It has no server administration.
+
+## First start
+
+1. Follow [Deploy a private test server](../README.md#deploy-a-private-test-server). Use a stable mail hostname and a unique Compose project name. The server creates the bootstrap account and its domain before the web wizard runs. Keep the original encryption key and an independent backup of it.
+2. Sign into Glass Mail with the bootstrap email and password. Open **Account menu → Server administration** or go directly to `/admin`. Proxy both `/admin` and `/api/` to the web service. Leave the Docker web port on loopback behind HTTPS.
+3. In **Setup**, select the hosted domain, review DNS, choose the delivery route and finish. Finishing records setup completion on the server. Return to Setup to review it later. Open **Domains → New domain** for each additional domain. Confirming **Add domain** immediately enables local acceptance and creates a DKIM key. Closing the wizard afterwards keeps it.
+4. Add users and aliases, then test delivery on the isolated instance before changing public routing. A hosted domain is considered local even when its public MX still points elsewhere. Messages to missing local recipients may be rejected.
+5. **Back to Mail** returns to the mailbox. User preferences and linked IMAP or POP accounts remain under personal Settings.
+
+## Addresses and routing
+
+| Need | Where to configure it | Result |
+| --- | --- | --- |
+| Independent user with a local inbox | Users and mailboxes → New user | A hosted address, credentials and storage |
+| User whose sign-in email is hosted elsewhere | Sign-in access | A login with explicit domain grants. The user can link the existing external mailbox separately |
+| Extra address for an existing inbox | Users and mailboxes → Edit → Aliases, or Aliases on your own administrator row | Incoming mail goes to the target mailbox. No independent login or storage is created |
+| Existing mailbox that must keep its login but send new mail to a different local mailbox | Edit → Local redirect | Future SMTP deliveries, including aliases, go to the target only. Existing mail remains accessible at the source |
+| Remote collection | Personal Settings → linked mailboxes or scheduled retrieval | Connect using a separate provider credential or supported OAuth provider |
+
+An alias must be unused and on an enabled domain granted to the recipient's owner. Aliases are for receiving. They do not grant permission to submit as a different sender. A redirect requires active source and destination mailboxes. Chains and loops are rejected. A disabled target blocks delivery. Choose **This mailbox** to cancel a redirect. Recheck redirects before deleting accounts. Administrator accounts have additional protections.
+
+## DNS and Cloudflare
+
+**DNS & DKIM** shows the generated records for manual publication. Make sure the mail host has working address records and trusted TLS. DNS publication does not create a certificate, configure reverse DNS, set up a proxy or open ports.
+
+For optional automation, create a Cloudflare API token limited to the required active zones with **Zone Read** and **DNS Edit**. Save it in **DNS & DKIM**. The browser only receives the configured status after saving. The server uses the [zone lookup](https://developers.cloudflare.com/api/zones/methods/list/), [record listing](https://developers.cloudflare.com/api/dns/records/methods/list/) and [record creation](https://developers.cloudflare.com/api/dns/records/methods/create/) APIs. Use an exact zone name. Delegated subdomains managed solely in a parent zone require manual setup.
+
+- **DNS & DKIM → Preview Cloudflare changes** covers MX, SPF, DKIM, monitoring-only DMARC, SRV and discovery CNAME records. Publishing MX can redirect incoming mail immediately.
+- **Delivery → Check status → Preview Cloudflare changes** covers the sender verification CNAMEs returned by SMTP2GO. This flow does not publish MX.
+- Existing conflicts stop publication. Review them manually, especially shared SPF policies and active MX records. The server rechecks the preview before creating missing records and never deletes or replaces existing DNS. Writes are sequential. If a request fails, preview again to see which records were created. Concurrent DNS edits are possible. The sandbox blocks Cloudflare writes.
+- After propagation, independently check public answers and use **Verify DNS** for SMTP2GO. A successful DNS write alone does not prove verification.
+
+## Outbound delivery
+
+External delivery is a server-wide switch. Leave it off through migration. **Direct MX** is the initial route on a fresh deployment. Older installations retain their encrypted server-wide route as the default until a domain has its own override.
+
+In **Delivery**, save the SMTP2GO API key **and** SMTP username and password. Select the sender domain, check its status and register only if needed. A single verified email address may not establish domain verification. Glass DMS checks both domain DKIM and return-path verification. Choose **Use SMTP2GO** for that domain. Routing follows the envelope sender on each queue attempt. Changing a route can affect retries. Relay failure does not trigger a direct MX fallback.
+
+Before enabling external delivery, review **every** domain. Other domains configured for direct delivery will also be able to send when the switch is enabled. Recheck DNS after changing a route. Check the Queue and Activity sections for failures. Avoid retrying messages blindly after an ambiguous SMTP disconnect.

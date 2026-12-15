@@ -1,0 +1,61 @@
+type Decision {
+	provider: String!
+	category: String!
+	spam: Float!
+	phishing: Float!
+	urgent: Float!
+}
+
+type Draft {
+	id: String!
+	content: String!
+}
+
+type Folder {
+	name: String!
+	role: String!
+	delimiter: String
+	subscribed: Boolean
+	unread: Int
+	total: Int
+	canNest: Boolean!
+}
+
+type MailboxPage {
+	items: [Summary!]!
+	generation: String!
+	total: Int!
+	cached: Boolean!
+}
+
+type Query {
+	folders: [Folder!]!
+	messages(folder: String!, q: String!, page: Int!, view: String!, sort: String): MailboxPage!
+	drafts: [Draft!]!
+}
+
+type Summary {
+	id: String!
+	subject: String!
+	sender: String!
+	brand: String
+	to: String!
+	date: Float!
+	preview: String!
+	flagged: Boolean!
+	hasAttachments: Boolean!
+	seen: Boolean!
+	decisions: [Decision!]!
+}
+
+"""
+Directs the executor to include this field or fragment only when the `if` argument is true.
+"""
+directive @include(if: Boolean!) on FIELD | FRAGMENT_SPREAD | INLINE_FRAGMENT
+"""
+Directs the executor to skip this field or fragment when the `if` argument is true.
+"""
+directive @skip(if: Boolean!) on FIELD | FRAGMENT_SPREAD | INLINE_FRAGMENT
+schema {
+	query: Query
+}

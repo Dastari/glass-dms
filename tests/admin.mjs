@@ -1,0 +1,116 @@
+import { chromium } from "playwright";
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const { username, secret } = JSON.parse(
+  fs.readFileSync(new URL("../.local-mail/admin.json", import.meta.url)),
+);
+assert.equal(username, "admin@glass.test");
+const browser = await chromium.launch({ channel: "chromium" });
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+const errors = [];
+page.on("pageerror", (e) => errors.push(e.message));
+page.setDefaultTimeout(10000);
+const button = (name) => page.getByRole("button", { name, exact: true });
+const tab = (name) => page.getByRole("tab", { name, exact: true });
+const title = (prefix) =>
+  page.waitForFunction(
+    (p) =>
+      document.title.startsWith(p) && document.title.endsWith("Glass Mail"),
+    prefix,
+  );
+try {
+  await page.goto("http://localhost:8890/");
+  await page.getByLabel("Email address").fill(username);
+  await title("Sign in");
+  await page.getByLabel("Password", { exact: true }).fill(secret);
+  await button("Sign in").click();
+  await button("Administration").waitFor();
+  await title("Inbox");
+  const footer = page.locator(".mail-nav footer");
+  assert.equal((await footer.innerText()).trim(), "Settings");
+  await footer.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByText("Primary account", { exact: true }).waitFor();
+  await title("Account");
+  await button("Done").click();
+  await title("Inbox");
+  const panes = await page
+    .locator(".mail-nav,.list,.reader")
+    .evaluateAll((nodes) => nodes.map((el) => el.getBoundingClientRect()));
+  assert.equal(panes.length, 3);
+  for (let i = 1; i < 3; i++)
+    assert.ok(Math.abs(panes[i].left - panes[i - 1].right) <= 1.1);
+  const handle = await page.locator(".fa-split-handle").first().boundingBox();
+  assert.ok(handle.width >= 9);
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + 80);
+  await page.mouse.down();
+  await page.mouse.move(handle.x + 50, handle.y + 80, { steps: 10 });
+  await page.mouse.up();
+  assert.ok(
+    (await page.locator(".mail-nav").boundingBox()).width > panes[0].width + 20,
+  );
+  await button("Administration").click();
+  await page.waitForURL("**/admin");
+  await page.reload();
+  await tab("Domains").click();
+  await button("New domain").click();
+  await title("New domain");
+  await page.getByLabel("Domain name", { exact: true }).fill("example.test");
+  await button("Cancel").click();
+  await title("Domains");
+  await tab("Users and mailboxes").click();
+  await button("New user").click();
+  await page.getByLabel("Mailbox name", { exact: true }).fill("test");
+  await button("Cancel").click();
+  await tab("Import").click();
+  await title("Import");
+  await page.getByLabel("Destination folder", { exact: true }).waitFor();
+  await tab("DNS & DKIM").click();
+  await page.locator(".admin-zone").filter({ hasText: "v=DMARC1" }).waitFor();
+  await tab("Authentication").click();
+  await page.getByText("OpenAI Decisions", { exact: true }).waitFor();
+  await tab("Delivery").click();
+  await page.getByText("Direct MX", { exact: true }).waitFor();
+  {
+    const snapshot = page.waitForResponse(
+      (r) =>
+        r.url().endsWith("/api/admin") &&
+        r.request().postDataJSON().action === "activity",
+    );
+    await tab("Activity").click();
+    const data = await (await snapshot).json();
+    assert.ok(data.mailboxes.some((m) => m.email === username));
+    assert.ok(data.events.length <= 50 && data.total >= data.events.length);
+    const report = page.locator(".mail-activity");
+    await report.getByRole("button", { name: "Last 24 hours" }).click();
+    await report.getByRole("button", { name: "Storage" }).click();
+    await report.getByText(username, { exact: true }).first().waitFor();
+  }
+  await tab("Queue").click();
+  await button("Refresh queue").click();
+  {
+    await tab("Server settings").click();
+    await page
+      .getByText("Approved import and sync hosts", { exact: true })
+      .waitFor();
+    await page
+      .getByText("OpenAI Decisions API key", { exact: true })
+      .first()
+      .waitFor();
+    await button("Save settings").waitFor();
+  }
+  await button("Back to Mail").click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button("Administration").click();
+  await button("Back to Mail").click();
+  await button("Mailboxes").click();
+  await button("Settings").click();
+  await page.getByText("Primary account", { exact: true }).waitFor();
+  await button("Done").click();
+  await button("Account menu").click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await page.getByLabel("Email address").waitFor();
+  assert.deepEqual(errors, []);
+  console.log("Administration, desktop dividers, resize and mobile passed");
+} finally {
+  await browser.close();
+}

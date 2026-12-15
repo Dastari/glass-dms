@@ -1,0 +1,46 @@
+services:
+  webmail:
+    environment:
+      GLASS_SANDBOX: ${GLASS_SANDBOX:-0}
+      GLASS_NATIVE: "1"
+      GLASS_BOOTSTRAP_EMAIL: ${GLASS_BOOTSTRAP_EMAIL:?Set GLASS_BOOTSTRAP_EMAIL}
+      GLASS_SYNC_KEY_FILE: /run/glass/sync.key
+      GLASS_PASSWORD_FILE: /run/glass/password
+      GLASS_TLS_CERT: /run/glass/cert.pem
+      GLASS_TLS_KEY: /run/glass/key.pem
+      GLASS_OUTBOUND: ${GLASS_OUTBOUND:-0}
+      SMTP2GO_PASSWORD: ${SMTP2GO_PASSWORD:-}
+    volumes:
+      - credentials:/run/glass:ro
+      - mail:/data
+    ports:
+      - "${MAIL_BIND:-127.0.0.1}:${IMAP_STARTTLS_PORT:-10143}:10143"
+      - "${MAIL_BIND:-127.0.0.1}:${POP_STARTTLS_PORT:-10110}:10110"
+      - "${MAIL_BIND:-127.0.0.1}:${MX_PORT:-10025}:10025"
+      - "${MAIL_BIND:-127.0.0.1}:${SUBMISSIONS_PORT:-10465}:10465"
+      - "${MAIL_BIND:-127.0.0.1}:${SUBMISSION_PORT:-10587}:10587"
+      - "${MAIL_BIND:-127.0.0.1}:${IMAPS_PORT:-10993}:10993"
+      - "${MAIL_BIND:-127.0.0.1}:${POP3S_PORT:-10995}:10995"
+      - "${MAIL_BIND:-127.0.0.1}:${DISCOVERY_PORT:-10443}:10443"
+  provision:
+    image: glass-dms:local
+    user: "0"
+    network_mode: none
+    profiles: [setup]
+    volumes:
+      - credentials:/run/glass
+      - ${GLASS_KEYS:-./.local-mail/native}:/input:ro
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        test "$$(wc -c </input/sync.key)" -eq 32 || { echo "Expected a 32-byte sync.key" >&2; exit 1; }
+        if test -e /run/glass/sync.key; then
+          test "$$(sha256sum </input/sync.key)" = "$$(sha256sum </run/glass/sync.key)" || { echo "Refusing to replace the existing storage key" >&2; exit 1; }
+        else
+          install -o 10001 -m 0400 /input/sync.key /run/glass/
+        fi
+        install -o 10001 -m 0400 /input/cert.pem /input/key.pem /input/password /run/glass/
+volumes:
+  mail:
+  credentials:

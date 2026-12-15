@@ -1,0 +1,53 @@
+[package]
+name="glass-dms"
+version="0.1.0"
+edition="2024"
+
+[dependencies]
+chrono={package="sad-chrono",version="0.5.2"}
+async-graphql = { version="7", default-features=false, features=["dataloader","uuid","decimal"] }
+graphql-orm = { git="https://github.com/Dastari/graphql-orm.git", rev="44ac4425eb4b2960c1e0adc01e8ba18d2b5ec70c",default-features=false,features=["sqlite"] }
+axum={version="0.8",features=["multipart"]}
+tokio={version="1",features=["full"]}
+tower-http={version="0.6",features=["fs","set-header"]}
+serde={version="1",features=["derive"]}
+serde_json="1"
+rusqlite={version="0.44",features=["bundled-sqlcipher"]}
+sqlx={version="0.8",default-features=false,features=["sqlite","runtime-tokio"]}
+idna="1.1"
+imap="=3.0.0-alpha.15"
+imap-proto="0.16"
+native-tls="0.2"
+openssl="0.10"
+mail-parser="0.11"
+lettre="0.11"
+sha2="0.10"
+uuid={version="1",features=["v4"]}
+anyhow="1"
+reqwest={version="0.12",features=["blocking","json"]}
+base64="0.22"
+imap-codec = "=2.0.0-alpha.10"
+smtp-proto = "0.2.5"
+agql-auth = { default-features=false,features=["password"],git="https://github.com/Dastari/agql-auth.git",rev="b2083ad02642e9b338e85f71cb56ae620e4d716d" }
+async-trait="0.1"
+time="0.3"
+rustls-pki-types = "1"
+mail-auth = { version = "0.13.3", default-features = false, features = ["ring"] }
+png = "0.18.1"
+emojis = "0.8"
+
+[profile.dev]
+debug=0
+
+[profile.release]
+opt-level=1
+strip=true
+
+# See vendor/README.md. The published manifests still pin obsolete dependencies.
+[patch.crates-io]
+async-graphql = { path = "vendor/async-graphql" }
+imap = { path = "vendor/imap" }
+imap-codec = { path = "vendor/imap-codec" }
+imap-types = { path = "vendor/imap-types" }
+sqlx = { path = "vendor/sqlx" }
+sqlx-sqlite = { path = "vendor/sqlx-sqlite" }

@@ -1,0 +1,21 @@
+{
+  "id": "/",
+  "name": "Glass Mail",
+  "short_name": "Glass Mail",
+  "description": "Read and manage your mailboxes in Glass Mail.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#1961db",
+  "background_color": "#edf3fc",
+  "icons": [
+    { "src": "/mail-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/mail-512.png", "sizes": "512x512", "type": "image/png" },
+    {
+      "src": "/mail-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

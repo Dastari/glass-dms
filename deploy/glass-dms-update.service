@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for a trusted stable Glass DMS release
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/glass-dms
+ExecStart=/usr/bin/python3 scripts/release.py update --project glass-dms
+UMask=0077

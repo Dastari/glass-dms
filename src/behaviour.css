@@ -1,0 +1,11 @@
+.block-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.block-controls > :first-child {
+  flex: 1 1 9rem;
+  min-width: 0;
+}

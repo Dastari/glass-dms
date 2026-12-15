@@ -1,0 +1,42 @@
+services:
+  webmail:
+    build: .
+    image: glass-dms:local
+    restart: unless-stopped
+    environment:
+      GLASS_SYNC_KEY_FILE: /run/glass/sync.key
+      MAIL_HOST: ${MAIL_HOST:?Set MAIL_HOST to the TLS hostname}
+      MAIL_CERT_SHA256: ${MAIL_CERT_SHA256:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-1}
+      GLASS_ADMINS: ${GLASS_ADMINS:-}
+      SMTP2GO_API_KEY: ${SMTP2GO_API_KEY:-}
+      SMTP2GO_USERNAME: ${SMTP2GO_USERNAME:-}
+      IMPORT_HOSTS: ${IMPORT_HOSTS:-}
+      TYPESAFE_API_KEY: ${TYPESAFE_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    volumes:
+      - cache:/data
+      - credentials:/run/glass:ro
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8890}:8080"
+  provision:
+    image: glass-dms:local
+    user: "0"
+    network_mode: none
+    profiles: [setup]
+    volumes:
+      - credentials:/run/glass
+      - ${GLASS_KEYS:-./.local-mail/provider}:/input:ro
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        test "$$(wc -c </input/sync.key)" -eq 32 || { echo "Expected a 32-byte sync.key" >&2; exit 1; }
+        if test -e /run/glass/sync.key; then
+          test "$$(sha256sum </input/sync.key)" = "$$(sha256sum </run/glass/sync.key)" || { echo "Refusing to replace the existing storage key" >&2; exit 1; }
+        else
+          install -o 10001 -m 0400 /input/sync.key /run/glass/
+        fi
+volumes:
+  credentials:
+  cache:

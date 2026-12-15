@@ -1,0 +1,74 @@
+.mail-flow {
+  width: min(72rem, 100%);
+  height: min(51rem, 94dvh);
+}
+.mail-flow-body {
+  overflow: hidden;
+}
+.flow-grid {
+  display: grid;
+  height: 100%;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.flow-map {
+  background: var(--fill-muted);
+  min-height: 0;
+}
+.flow-map > * {
+  --fa-topology-gap-y: 1.5rem;
+  --fa-topology-cell-w: 11rem;
+}
+.flow-map svg {
+  color: var(--accent);
+}
+.flow-events {
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 1.25rem;
+  border-inline-start: 1px solid var(--line);
+}
+.flow-events h3,
+.flow-events ol {
+  margin: 0;
+  padding: 0;
+}
+.flow-events p,
+.flow-events small {
+  color: var(--fg-muted);
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+.flow-events li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 0.35rem;
+  padding: 1rem;
+  border-radius: var(--radius-item);
+}
+.flow-events li[aria-current] {
+  background: var(--accent-soft);
+}
+.flow-events li button {
+  margin: -0.4rem 0 0 -0.65rem;
+  color: var(--accent);
+}
+.flow-events summary {
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+.flow-events details {
+  max-width: 100%;
+}
+.flow-events pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 0.8rem;
+}
+@media (max-width: 45rem) {
+  .flow-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 35% minmax(0, 1fr);
+  }
+}

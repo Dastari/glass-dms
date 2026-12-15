@@ -1,0 +1,55 @@
+// Only public build assets enter Cache Storage. Never intercept API traffic.
+const cacheName = "glass-mail-shell-__VERSION__";
+const shell = [
+  "/",
+  "/manifest.webmanifest",
+  "/favicon.svg",
+  "/mail-180.png",
+  "/mail-192.png",
+  "/mail-512.png",
+  "/mail-maskable.png",
+  ...__ENTRY__,
+];
+self.addEventListener("install", (event) =>
+  event.waitUntil(caches.open(cacheName).then((cache) => cache.addAll(shell))),
+);
+self.addEventListener("activate", (event) =>
+  event.waitUntil(
+    (async () => {
+      for (const name of await caches.keys())
+        if (name.startsWith("glass-mail-shell-") && name !== cacheName)
+          await caches.delete(name);
+      await clients.claim();
+    })(),
+  ),
+);
+self.addEventListener("fetch", (event) => {
+  const req = event.request,
+    url = new URL(req.url);
+  if (
+    req.method !== "GET" ||
+    url.origin !== location.origin ||
+    url.search ||
+    req.headers.has("range")
+  )
+    return;
+  if (
+    !shell.includes(url.pathname) &&
+    !/^\/assets\/[\w.-]+\.(js|css|woff2|svg|png)$/.test(url.pathname)
+  )
+    return;
+  event.respondWith(
+    (async () => {
+      const cache = await caches.open(cacheName);
+      const cached = await cache.match(req);
+      if (cached) return cached;
+      const res = await fetch(req);
+      if (res.ok && !res.redirected)
+        await cache.put(req, res.clone()).catch(() => {});
+      return res;
+    })(),
+  );
+});
+self.addEventListener("message", (event) => {
+  if (event.data === "activate-update") event.waitUntil(self.skipWaiting());
+});
