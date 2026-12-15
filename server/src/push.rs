@@ -60,7 +60,7 @@ fn aad(id: &[u8]) -> Vec<u8> {
     [b"webpush/device/v1/".as_slice(), id].concat()
 }
 pub fn handle(cookie: &str, primary: &User, input: &Value) -> Result<Response> {
-    let id: [u8; 32] = Sha256::digest(cookie).into();
+    let id: [u8; 32] = Sha256::digest(auth::handle(cookie)).into();
     let mut registry = db()?;
     match field(input, "action") {
         "key" => {

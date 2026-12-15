@@ -262,22 +262,23 @@ async fn login(app: &App, ip: IpAddr, old: &str, mut d: Value) -> Result<Respons
         auth::Sessions::login(&db()?, auth::service(), &old, login_user, hash)
     })
     .await??;
+    Ok((
+        [(header::SET_COOKIE, session_cookie(&token))],
+        Json(json!({"email":email,"protocol":protocol})),
+    )
+        .into_response())
+}
+
+fn session_cookie(token: &str) -> String {
     let secure = if env::var("COOKIE_SECURE").as_deref() == Ok("0") {
         ""
     } else {
         "; Secure"
     };
-    Ok((
-        [(
-            header::SET_COOKIE,
-            format!(
-                "glass={token}; HttpOnly; Path=/; SameSite=Strict; Max-Age={}{secure}",
-                auth::TTL
-            ),
-        )],
-        Json(json!({"email":email,"protocol":protocol})),
+    format!(
+        "glass={token}; HttpOnly; Path=/; SameSite=Strict; Max-Age={}{secure}",
+        auth::TTL
     )
-        .into_response())
 }
 async fn route(app: Arc<App>, ip: IpAddr, op: String, args: Map, req: Request) -> Result<Response> {
     let method = req.method().clone();
@@ -327,6 +328,7 @@ async fn route(app: Arc<App>, ip: IpAddr, op: String, args: Map, req: Request) -
             .into_response());
     }
     if op == "session" {
+        let active = h("x-glass-mail") == Some("1") && h("x-glass-idle").is_none();
         return tokio::task::spawn_blocking(move || {
             let admin = user.remote.is_none() && admin::allowed(&session.primary)
                 && (user.owner == session.primary.owner || admin::allowed(&user));
@@ -335,11 +337,11 @@ async fn route(app: Arc<App>, ip: IpAddr, op: String, args: Map, req: Request) -
             // session may unlock its own mailbox summaries after a reload.
             let snapshot_key = Sha256::new()
                 .chain_update(b"Glass Mail list snapshots v1\0")
-                .chain_update(cookie.as_bytes())
+                .chain_update(auth::handle(&cookie).as_bytes())
                 .chain_update([0])
                 .chain_update(user.identity.as_bytes())
                 .finalize().to_vec();
-            Ok(Json(json!({
+            let mut response = Json(json!({
                 "snapshotKey":snapshot_key,
                 "email":user.email,
                 "protocol":user.protocol,
@@ -359,7 +361,14 @@ async fn route(app: Arc<App>, ip: IpAddr, op: String, args: Map, req: Request) -
                 "host":host(),
                 "sandbox":config::sandbox()
             }))
-            .into_response())
+            .into_response();
+            if active
+                && auth::Sessions::due(&cookie, &session)
+                && let Some(renewed) = auth::Sessions::renew(&db()?, auth::service(), &cookie, &session)?
+            {
+                response.headers_mut().insert(header::SET_COOKIE, session_cookie(&renewed).parse()?);
+            }
+            Ok(response)
         })
         .await?;
     }

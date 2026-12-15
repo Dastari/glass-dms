@@ -10,14 +10,32 @@ use sha2::{Digest, Sha256};
 
 pub struct Sessions;
 
+// The random browser secret stays stable across renewals. A previous release
+// used the signed cookie itself as this secret, so a still-valid legacy login
+// can migrate without rekeying credentials, push grants or browser snapshots.
+pub(crate) fn handle(cookie: &str) -> &str {
+    cookie.split_once('~').map_or(cookie, |(secret, _)| secret)
+}
+
+fn subject(secret: &str, owner: &str) -> String {
+    json!([owner, format!("{:x}", Sha256::digest(secret))]).to_string()
+}
+
+fn signed_cookie(signer: &Service, secret: &str, owner: &str) -> Result<String> {
+    Ok(format!(
+        "{secret}~{}",
+        issue(signer, &subject(secret, owner))?
+    ))
+}
+
 fn digest(cookie: &str) -> [u8; 32] {
-    Sha256::digest(cookie.as_bytes()).into()
+    Sha256::digest(handle(cookie).as_bytes()).into()
 }
 
 fn key(cookie: &str) -> [u8; 32] {
     Sha256::new()
         .chain_update(b"Glass Mail browser credentials v1\0")
-        .chain_update(cookie)
+        .chain_update(handle(cookie))
         .finalize()
         .into()
 }
@@ -101,7 +119,10 @@ impl Sessions {
         user: Arc<User>,
         hash: String,
     ) -> Result<String> {
-        let token = issue(signer, &user.owner)?;
+        use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+        let mut secret = [0u8; 32];
+        rand_bytes(&mut secret)?;
+        let token = signed_cookie(signer, &URL_SAFE_NO_PAD.encode(secret), &user.owner)?;
         let s = Session {
             primary: user.clone(),
             active: user,
@@ -135,7 +156,9 @@ impl Sessions {
     }
 
     fn read(db: &Connection, signer: &Service, cookie: &str) -> Result<Option<Session>> {
-        let Ok(claims) = signer.authenticate_access_token(cookie) else {
+        let parts = cookie.split_once('~');
+        let Ok(claims) = signer.authenticate_access_token(parts.map_or(cookie, |(_, jwt)| jwt))
+        else {
             return Ok(None);
         };
         let Some((seconds, sealed)) = db.query_row(
@@ -148,7 +171,11 @@ impl Sessions {
             &sealed,
             Instant::now() + Duration::from_secs((seconds as u64).min(TTL)),
         )?;
-        Ok((claims.user_id == s.primary.owner).then_some(s))
+        let matches = match parts {
+            Some((secret, _)) => claims.user_id == subject(secret, &s.primary.owner),
+            None => claims.user_id == s.primary.owner,
+        };
+        Ok(matches.then_some(s))
     }
 
     // Password revisions prevent a concurrent password reset from racing
@@ -187,6 +214,28 @@ impl Sessions {
             return Ok(None);
         }
         Ok(Some(s))
+    }
+
+    // Called only after resolving a valid session. Keep other tabs and
+    // in-flight requests working with their existing, individually expiring JWTs.
+    pub fn due(cookie: &str, s: &Session) -> bool {
+        !cookie.contains('~')
+            || s.primary.expires.saturating_duration_since(Instant::now())
+                <= Duration::from_secs(TTL - RENEW_AFTER)
+    }
+
+    pub fn renew(
+        db: &Connection,
+        signer: &Service,
+        cookie: &str,
+        s: &Session,
+    ) -> Result<Option<String>> {
+        let renewed = signed_cookie(signer, handle(cookie), &s.primary.owner)?;
+        let updated = db.execute(
+            "UPDATE browser_sessions SET expires=unixepoch()+? WHERE digest=? AND identity=? AND expires>unixepoch()",
+            params![TTL as i64, digest(cookie), s.active.identity],
+        )?;
+        Ok((updated == 1).then_some(renewed))
     }
 
     // Compare-and-swap so a stale switch cannot revive a revoked session.
@@ -238,6 +287,71 @@ mod tests {
             identity: Uuid::new_v4().to_string(),
             expires: Instant::now() + Duration::from_secs(TTL),
         })
+    }
+
+    #[test]
+    fn renewal_preserves_devices_and_respects_revocation() -> Result<()> {
+        use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+        let db = Connection::open_in_memory()?;
+        db.execute_batch("PRAGMA foreign_keys=ON")?;
+        let signer = signer(&db)?;
+        let cookie = Sessions::login(&db, &signer, "", user("one@test"), "one".into())?;
+        let s = Sessions::read(&db, &signer, &cookie)?.unwrap();
+        assert!(!Sessions::due(&cookie, &s));
+        let jwt = cookie.split_once('~').unwrap().1;
+        let claims: Value =
+            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(jwt.split('.').nth(1).unwrap())?)?;
+        let remaining = claims["exp"].as_i64().unwrap() - Date::now_utc().unix_timestamp();
+        assert!((2591990..=2592000).contains(&remaining));
+        let other = signed_cookie(&signer, "other", &s.primary.owner)?;
+        let forged = format!("{}~{}", handle(&cookie), other.split_once('~').unwrap().1);
+        assert!(Sessions::read(&db, &signer, &forged)?.is_none());
+        db.execute_batch(
+            "INSERT INTO push_devices SELECT digest,X'01',X'02','1' FROM browser_sessions;
+            INSERT INTO push_cursors SELECT session,'inbox','3' FROM push_devices;
+            UPDATE browser_sessions SET expires=unixepoch()+86400;",
+        )?;
+        let stale = Sessions::read(&db, &signer, &cookie)?.unwrap();
+        assert!(Sessions::due(&cookie, &stale));
+        let renewed = Sessions::renew(&db, &signer, &cookie, &stale)?.unwrap();
+        assert_eq!(handle(&cookie), handle(&renewed));
+        let fresh = Sessions::read(&db, &signer, &renewed)?.unwrap();
+        assert!(!Sessions::due(&renewed, &fresh));
+        assert_eq!(fresh.primary.password, s.primary.password);
+        assert!(
+            db.prepare("SELECT 1 FROM push_cursors WHERE session=? AND cursor='3'")?
+                .exists([digest(&renewed)])?
+        );
+        Sessions::logout(&db, &renewed)?;
+        assert!(!db.prepare("SELECT 1 FROM push_cursors")?.exists([])?);
+        assert!(Sessions::read(&db, &signer, &cookie)?.is_none());
+        assert!(Sessions::renew(&db, &signer, &cookie, &stale)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn upgrade_legacy_cookie_without_rekeying() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        let signer = signer(&db)?;
+        let cookie = Sessions::login(&db, &signer, "", user("one@test"), "one".into())?;
+        let s = Sessions::read(&db, &signer, &cookie)?.unwrap();
+        let legacy = issue(&signer, &s.primary.owner)?;
+        db.execute(
+            "UPDATE browser_sessions SET digest=?,sealed=?,expires=unixepoch()+86400",
+            params![digest(&legacy), seal(&legacy, &s)?],
+        )?;
+        let old = Sessions::read(&db, &signer, &legacy)?.unwrap();
+        assert!(Sessions::due(&legacy, &old));
+        let upgraded = Sessions::renew(&db, &signer, &legacy, &old)?.unwrap();
+        let fresh = Sessions::read(&db, &signer, &upgraded)?.unwrap();
+        assert_eq!(key(&legacy), key(&upgraded));
+        assert!(!Sessions::due(&upgraded, &fresh));
+        let next = Sessions::renew(&db, &signer, &upgraded, &fresh)?.unwrap();
+        assert_eq!(next.matches('~').count(), 1);
+        assert_eq!(digest(&legacy), digest(&next));
+        db.execute("UPDATE browser_sessions SET expires=unixepoch()", [])?;
+        assert!(Sessions::renew(&db, &signer, &next, &fresh)?.is_none());
+        Ok(())
     }
 
     #[test]

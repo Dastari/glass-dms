@@ -28,7 +28,7 @@ pub fn lookup(id: &str) -> Result<Option<StoredUser>> {
         )
         .optional()?)
 }
-// The browser always has a fixed expiry. Server-side removal revokes even a valid JWT.
+// Browser renewal requires a live registry entry. No standalone refresh tokens.
 pub struct NoRefresh;
 #[async_trait]
 impl RefreshTokenStore for NoRefresh {
@@ -65,9 +65,10 @@ impl RefreshTokenStore for NoRefresh {
     }
 }
 mod sessions;
-pub use sessions::Sessions;
+pub(crate) use sessions::{Sessions, handle};
 
-pub const TTL: u64 = 24 * 60 * 60;
+pub const TTL: u64 = 30 * 24 * 60 * 60;
+pub const RENEW_AFTER: u64 = 60 * 60;
 type Service = AuthService<Accounts, NoRefresh>;
 static SERVICE: std::sync::OnceLock<Service> = std::sync::OnceLock::new();
 
@@ -83,7 +84,9 @@ fn signer(db: &Connection) -> Result<Service> {
         |r| r.get(0),
     )?;
     Ok(AuthService::new(
-        AuthConfig::new(key).with_access_token_ttl(time::Duration::seconds(TTL as i64)),
+        AuthConfig::new(key)
+            .with_max_access_token_ttl(time::Duration::seconds(TTL as i64))
+            .with_access_token_ttl(time::Duration::seconds(TTL as i64)),
         Arc::new(Accounts),
         Arc::new(NoRefresh),
     )?)

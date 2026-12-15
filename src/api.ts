@@ -89,6 +89,18 @@ export interface Decision {
 }
 export class SessionExpired extends Error {}
 let identity = "";
+
+// The session query polls even when an open window has been left unattended.
+let lastActivity = Date.now();
+function noteActivity() {
+  lastActivity = Date.now();
+}
+for (const event of ["pointerdown", "keydown", "wheel", "focus"]) {
+  window.addEventListener(event, noteActivity, { passive: true });
+}
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) noteActivity();
+});
 export async function api<T>(
   path: string,
   body?: object,
@@ -98,6 +110,10 @@ export async function api<T>(
     method,
     headers: {
       "X-Glass-Mail": "1",
+      ...(path === "session" &&
+      (document.hidden || Date.now() - lastActivity > 5 * 60_000)
+        ? { "X-Glass-Idle": "1" }
+        : {}),
       ...(identity && path !== "login" ? { "X-Glass-Identity": identity } : {}),
       ...(body && !(body instanceof FormData)
         ? { "Content-Type": "application/json" }

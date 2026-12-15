@@ -111,7 +111,7 @@ The queue holds permanent failures immediately, including nonexistent domains an
 
 SQLCipher protects the hosted mail database, queue, search index, session registry and separate account caches. Sensitive fields also retain their existing encryption. **Keep the original 32-byte `sync.key` backed up separately.** Losing it prevents recovery. See [storage migration, verification and recovery](STORAGE.md) before upgrading an existing installation. The first startup converts plaintext databases before accepting connections.
 
-Browser sessions last up to 24 hours from sign-in and survive container restarts. The first upgrade from in-memory sessions requires a new sign-in. Logout, password changes and disabled domains revoke access. Mailbox credentials in the session store require the browser cookie to decrypt. Use HTTPS and secure cookies outside the private sandbox.
+Browser sessions last 30 days and survive container restarts. Glass Mail renews the session for another 30 days on the next active session check after an hour. Opening the app or returning to it counts as activity. Hidden tabs, unattended polling after five minutes of inactivity and background push checks do not renew the session. Existing 24-hour sessions upgrade on the next active check before expiry. Logout, password changes and disabled domains revoke access. Mailbox credentials in the session store require the browser cookie to decrypt. Use HTTPS and secure cookies outside the private sandbox.
 
 ## Appearance and mailbox actions
 
@@ -176,7 +176,7 @@ Turn on **Background notifications** for alerts from **all connected mailboxes**
 
 - Hosted Inboxes are checked about every 10 seconds. Linked IMAP and POP accounts are checked about once a minute. Provider latency can extend this interval. Each account starts with a baseline so existing unread messages stay quiet.
 - Alerts skip read mail and messages matching that mailbox’s Cleanup categories at check time, including spam and phishing score thresholds. Unclassified mail is eligible. Push does not request extra AI analysis. Normal incoming rules and retrieval still run.
-- The preference is per browser and sign-in account. Signing out, revocation or the 24-hour session expiry stops background checks for that session. Signing in again restores the preference if the browser still has a subscription. Previously queued alerts may arrive for up to five minutes.
+- The preference is per browser and sign-in account. Signing out, revocation or expiry of the rolling 30-day session stops background checks for that session. Signing in again restores the preference if the browser still has a subscription. Previously queued alerts may arrive for up to five minutes.
 - Glass DMS generates its own VAPID key and encrypts it in the SQLCipher registry. Back up the registry and sync key. No separate notification server or provider API key is required. Allow outbound HTTPS to the browser’s push service (Google, Mozilla, Microsoft or Apple). The push service receives an encrypted payload with notification details, excluding message bodies and attachments.
 - Background checks require a separate encrypted grant for linked providers. This grant contains the linked credential or OAuth reference and is bound to the session and current mailbox link. It does not contain the Glass Mail sign-in password. Disable background notifications to remove the grant.
 

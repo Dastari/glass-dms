@@ -81,7 +81,8 @@ try {
     (c) => c.name === "glass",
   );
   assert.ok(cookie?.httpOnly);
-  assert.ok(cookie.expires > Date.now() / 1000 + 23 * 3600);
+  assert.equal(cookie.sameSite, "Strict");
+  assert.ok(Math.abs(cookie.expires - Date.now() / 1000 - 30 * 86400) < 60);
   const stale = await page.request.get("http://localhost:8890/api/session", {
     headers: { "X-Glass-Identity": "stale" },
   });
