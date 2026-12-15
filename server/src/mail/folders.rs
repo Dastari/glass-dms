@@ -93,7 +93,7 @@ fn valid(name: &str) -> bool {
 
 // Use the same score threshold as the visible warning badges. Only consider
 // persisted decisions for this exact account, folder and UIDVALIDITY.
-fn cleanup_matches(
+pub(crate) fn cleanup_matches(
     db: &Connection,
     owner: &str,
     folder: &str,

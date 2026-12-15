@@ -161,6 +161,8 @@ await page.route("**/*", async (route) => {
       return json([]);
     case "/api/session":
       return json(session);
+    case "/api/push":
+      return json({key:"AA"});
     case "/api/preferences":
       return json({ email: address, appearance: null });
     case "/api/behaviour": {

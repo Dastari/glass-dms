@@ -1,0 +1,149 @@
+// Native sandbox only. Use a simulated browser subscription, never contact a push provider.
+import { chromium } from "playwright";
+import fs from "node:fs";
+import assert from "node:assert/strict";
+import { createECDH, randomBytes } from "node:crypto";
+const browser = await chromium.launch({ channel: "chromium" });
+const base = "http://localhost:8890";
+const { username, secret } = JSON.parse(
+  fs.readFileSync(new URL("../.local-mail/admin.json", import.meta.url)),
+);
+assert.equal(username, "admin@glass.test");
+const context = await browser.newContext({
+  viewport: { width: 390, height: 840 },
+  hasTouch: true,
+  isMobile: true,
+  permissions: ["notifications"],
+});
+const page = await context.newPage();
+page.setDefaultTimeout(8000);
+const errors = [];
+page.on("pageerror", (e) => errors.push(e.message));
+try {
+  const ecdh = createECDH("prime256v1");
+  const subscription = {
+    endpoint:
+      "https://web.push.apple.com/test-" + randomBytes(16).toString("hex"),
+    keys: {
+      auth: randomBytes(16).toString("base64url"),
+      p256dh: ecdh.generateKeys().toString("base64url"),
+    },
+  };
+  await page.addInitScript((sub) => {
+    let current;
+    PushManager.prototype.subscribe = async (options) => {
+      if (
+        !options.userVisibleOnly ||
+        options.applicationServerKey.length !== 65
+      )
+        throw Error("Invalid options");
+      current = {
+        toJSON: () => sub,
+        unsubscribe: async () => {
+          current = null;
+          return true;
+        },
+      };
+      return current;
+    };
+    PushManager.prototype.getSubscription = async () => current;
+  }, subscription);
+  await page.goto(base);
+  await page.getByLabel("Email address", { exact: true }).fill(username);
+  await page.getByLabel("Password", { exact: true }).fill(secret);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  const rows = page.locator(".rows");
+  await rows.waitFor();
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  const cdp = await context.newCDPSession(page);
+  const touch = (type, x, y) =>
+    cdp.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: type === "touchEnd" ? [] : [{ x, y }],
+    });
+  async function swipe(distance) {
+    const box = await rows.boundingBox();
+    const x = box.x + box.width / 2,
+      y = box.y + 45;
+    await touch("touchStart", x, y);
+    for (let i = 1; i <= 5; i++)
+      await touch("touchMove", x, y + (i * distance) / 5);
+  }
+  await swipe(35);
+  await page.getByText("Pull to refresh").waitFor();
+  await touch("touchEnd");
+  await page.locator(".pull-refresh").waitFor({ state: "detached" });
+  await swipe(125);
+  await page.getByText("Release to refresh").waitFor();
+  await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith("/api/graphql")),
+    touch("touchEnd"),
+  ]);
+  await page.locator(".pull-refresh").waitFor({ state: "detached" });
+  await rows.evaluate((el) => {
+    const spacer = document.createElement("div");
+    spacer.id = "scroll-fixture";
+    spacer.style.height = "1800px";
+    el.append(spacer);
+    el.scrollTop = 450;
+  });
+  await swipe(125);
+  assert.equal(await page.locator(".pull-refresh").count(), 0);
+  await touch("touchEnd");
+  await rows.evaluate((el) => {
+    el.querySelector("#scroll-fixture").remove();
+    el.scrollTop = 0;
+  });
+  console.log("Mobile short pull and release to refresh passed");
+  await page.getByRole("button", { name: "Mailboxes", exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const switchFor = (name) => page.getByRole("switch", { name, exact: true });
+  await switchFor("Browser notifications").click();
+  const push = (action) =>
+    page.waitForResponse(
+      (r) =>
+        r.url().endsWith("/api/push") &&
+        r.request().postDataJSON().action === action,
+    );
+  const [response] = await Promise.all([
+    push("subscribe"),
+    switchFor("Background notifications").click(),
+  ]);
+  assert.equal(response.status(), 200);
+  assert.ok((await response.json()).count > 0);
+  await Promise.all([
+    push("unsubscribe"),
+    switchFor("Background notifications").click(),
+  ]);
+  console.log("Push key, subscription and unsubscribe passed");
+  const worker = context.serviceWorkers()[0];
+  await page.close();
+  const delivered = await worker.evaluate(async () => {
+    let completion;
+    const event = new PushEvent("push", {
+      data: JSON.stringify({
+        title: "Background test",
+        body: "Mail received",
+        tag: "test",
+      }),
+    });
+    Object.defineProperty(event, "waitUntil", {
+      value: (p) => {
+        completion = p;
+      },
+    });
+    self.dispatchEvent(event);
+    await completion;
+    const displayed = await self.registration.getNotifications({ tag: "test" });
+    const titles = displayed.map((n) => n.title);
+    displayed.forEach((n) => n.close());
+    return titles;
+  });
+  assert.deepEqual(delivered, ["Background test"]);
+  console.log(
+    "Service worker displayed a simulated push after closing the tab",
+  );
+  assert.deepEqual(errors, []);
+} finally {
+  await browser.close();
+}

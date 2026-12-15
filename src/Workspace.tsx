@@ -1,4 +1,5 @@
-import { useInboxNotifications } from "./Notifications";
+import { PullRefresh } from "./PullRefresh";
+import { useInboxNotifications, useNotificationInbox } from "./Notifications";
 import { useNavigate } from "@tanstack/react-router";
 import { usePrepareUpdate } from "./pwa";
 import { useUndoSend } from "./useUndoSend";
@@ -1362,6 +1363,19 @@ export function Workspace({
     return ["spam", "phishing"];
   });
   useInboxNotifications(session, cleanupTags);
+  useNotificationInbox(
+    session,
+    (mailbox) =>
+      void navigate(() => {
+        if (
+          mailbox.email !== session.email ||
+          mailbox.protocol !== session.protocol
+        )
+          return switchMailbox(mailbox);
+        switchFolder("INBOX");
+        void qc.invalidateQueries({ queryKey: ["messages", "INBOX"] });
+      }),
+  );
   async function moveFolderMessages(
     action: "cleanup" | "empty",
     source: string,
@@ -2780,6 +2794,7 @@ export function Workspace({
             </div>
           )}
         </div>
+        <PullRefresh rows={windowList.rows} />
         <div
           className="rows"
           ref={windowList.rows}

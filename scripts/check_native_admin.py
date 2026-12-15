@@ -581,6 +581,20 @@ def check_mailbox_ownership(smtp_port):
     request("mailboxes", dict(pop_link, action="switch"))
     assert request("messages?folder=INBOX")["items"][0]["subject"] == subject
     assert request("messages?folder=INBOX")["total"] == 1
+    # Exercise registration against both hosted accounts and both external
+    # protocols. Unsubscribe before any further mail enters the sandbox.
+    key = request("push", {"action": "key"})["key"]
+    assert len(base64.urlsafe_b64decode(key + "=")) == 65
+    subscription = {
+        "endpoint": "https://fcm.googleapis.com/fcm/send/" + uuid4().hex,
+        "keys": {"auth": secrets.token_urlsafe(16), "p256dh": key},
+    }
+    assert (
+        request("push", {"action": "subscribe", "subscription": subscription})["count"]
+        == 4
+    )
+    request("push", {"action": "unsubscribe"})
+    print("All-mailbox push registration and removal passed")
     block(True, False)
     request("behaviour", rules)
     check_delivery("POP local Junk", 1)

@@ -61,8 +61,26 @@ self.addEventListener("notificationclick", (event) => {
       const mail = windows.find(
         (client) => new URL(client.url).pathname === "/",
       );
-      if (mail) await mail.focus();
-      else await clients.openWindow("/");
+      const inbox = event.notification.data?.inbox;
+      if (mail) {
+        await mail.focus();
+        if (inbox) mail.postMessage({ type: "open-inbox", inbox });
+      } else
+        await clients.openWindow(
+          inbox ? "/#inbox=" + encodeURIComponent(inbox) : "/",
+        );
     })(),
+  );
+});
+
+self.addEventListener("push", (event) => {
+  const mail = event.data?.json() ?? {};
+  event.waitUntil(
+    self.registration.showNotification(mail.title || "Glass Mail", {
+      body: [mail.body, mail.mailbox].filter(Boolean).join("\n"),
+      icon: "/mail-192.png",
+      tag: mail.tag,
+      data: { inbox: mail.inbox },
+    }),
   );
 });

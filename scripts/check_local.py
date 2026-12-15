@@ -35,6 +35,7 @@ def request(path, fields=None, form=False):
     if path in (
         "process",
         "process-plan",
+        "push",
         "mailboxes",
         "preferences",
         "mailbox-settings",

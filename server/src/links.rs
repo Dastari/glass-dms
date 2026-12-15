@@ -123,7 +123,7 @@ fn write_link(db: &Connection, primary: &User, mail: &User, rewrap: bool) -> Res
     }
     Ok(())
 }
-fn load(db: &Connection, primary: &User, email: &str, protocol: &str) -> Result<User> {
+pub(crate) fn load(db: &Connection, primary: &User, email: &str, protocol: &str) -> Result<User> {
     ensure!(matches!(protocol, "imap" | "pop"));
     if primary.email == email && primary.protocol == protocol {
         return Ok(primary.clone());

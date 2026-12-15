@@ -168,11 +168,19 @@ Forwarding redirects new messages and mail to your aliases to one other active h
 
 To resolve an explicit address or alias without sending mail, run `/app/glass-dms --check-recipient user@example.com` inside the webmail container. This checks the local routing database only. Upstream providers may have separate forwarding settings.
 
-### Browser notifications
+### Browser notifications and mobile refresh
 
-Enable **Settings → Account → Browser notifications** and allow notifications in the browser. This opt-in is specific to the signed-in account and browser. The sender and subject may appear on your lock screen. Alerts use the latest 50 Inbox messages in the active mailbox, including when another folder is open. The first live refresh establishes a baseline. Subsequent checks run about every 30 seconds while Glass Mail is open. Sleeping devices or suspended tabs can delay checks. Closing the app stops them.
+In **Settings → Account**, turn on **Browser notifications** and allow notifications on this device. Alerts can display the sender and subject on your lock screen. With only this switch enabled, the open app checks the latest 50 messages in the active Inbox about every 30 seconds.
 
-Alerts skip read mail and any message matching one of the selected Cleanup categories at check time, including the spam and phishing score thresholds. Unclassified mail is eligible. Enabling notifications does not send messages for AI analysis.
+Turn on **Background notifications** for alerts from **all connected mailboxes**, even with the tab or installed app closed. On iPhone or iPad, [add Glass Mail to the Home Screen](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/) and open it from there first. Use HTTPS or localhost. Click an alert to open the corresponding Inbox. Your browser and operating system control notification delivery and may delay or silence it.
+
+- Hosted Inboxes are checked about every 10 seconds. Linked IMAP and POP accounts are checked about once a minute. Provider latency can extend this interval. Each account starts with a baseline so existing unread messages stay quiet.
+- Alerts skip read mail and messages matching that mailbox’s Cleanup categories at check time, including spam and phishing score thresholds. Unclassified mail is eligible. Push does not request extra AI analysis. Normal incoming rules and retrieval still run.
+- The preference is per browser and sign-in account. Signing out, revocation or the 24-hour session expiry stops background checks for that session. Signing in again restores the preference if the browser still has a subscription. Previously queued alerts may arrive for up to five minutes.
+- Glass DMS generates its own VAPID key and encrypts it in the SQLCipher registry. Back up the registry and sync key. No separate notification server or provider API key is required. Allow outbound HTTPS to the browser’s push service (Google, Mozilla, Microsoft or Apple). The push service receives an encrypted payload with notification details, excluding message bodies and attachments.
+- Background checks require a separate encrypted grant for linked providers. This grant contains the linked credential or OAuth reference and is bound to the session and current mailbox link. It does not contain the Glass Mail sign-in password. Disable background notifications to remove the grant.
+
+On a touch device, scroll to the top of the message list and pull down until **Release to refresh** appears. Release to refresh the messages and folder counts. A shorter pull cancels.
 
 ### Cleanup and appearance
 
@@ -271,6 +279,8 @@ cargo test --locked --manifest-path server/Cargo.toml
 Regenerate and commit the schema and client after changing the GraphQL types or query documents. The Rust tests use synthetic mail and offline provider responses. The separate loopback checks require the local Docker sandbox.
 
 For the optional Chromium regression test, run `npm ci --prefix tests`, then `(cd tests && npx playwright install chromium)` and `node tests/mail.mjs`. The test checks the sign-in colour and favicon, sends a message with an attachment to the sandbox administrator, downloads it twice, then switches to a mobile viewport and signs out.
+
+Run `node tests/push.mjs` against the native sandbox to check touch gestures, registration and a simulated push event with the tab closed. This uses a test subscription.
 
 Run `node tests/accounts.mjs` after building to test OAuth redirects and administrative account actions against intercepted browser fixtures. The test uses no live provider credentials.
 

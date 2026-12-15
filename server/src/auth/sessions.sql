@@ -7,3 +7,11 @@ CREATE TABLE IF NOT EXISTS browser_sessions(
   principal TEXT COLLATE NOCASE NOT NULL, active TEXT COLLATE NOCASE NOT NULL,
   protocol TEXT NOT NULL, identity TEXT NOT NULL, sealed BLOB NOT NULL);
 CREATE INDEX IF NOT EXISTS browser_expiry ON browser_sessions(expires);
+
+CREATE TABLE IF NOT EXISTS push_key(id INTEGER PRIMARY KEY CHECK(id=1), sealed BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS push_devices(
+ session BLOB PRIMARY KEY REFERENCES browser_sessions(digest) ON DELETE CASCADE,
+ endpoint BLOB UNIQUE NOT NULL, sealed BLOB NOT NULL, revision TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS push_cursors(
+ session BLOB REFERENCES push_devices(session) ON DELETE CASCADE,
+ scope TEXT NOT NULL, cursor TEXT NOT NULL, PRIMARY KEY(session,scope));

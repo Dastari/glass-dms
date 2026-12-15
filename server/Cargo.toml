@@ -35,6 +35,7 @@ rustls-pki-types = "1"
 mail-auth = { version = "0.13.3", default-features = false, features = ["ring"] }
 png = "0.18.1"
 emojis = "0.8"
+web-push-native = { version = "0.6.0", default-features = false, features = ["vapid"] }
 
 [profile.dev]
 debug=0

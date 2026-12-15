@@ -15,6 +15,7 @@ mod mime;
 mod oauth;
 mod preferences;
 mod protocol;
+mod push;
 mod routing;
 mod rule_eval;
 mod rule_grants;
@@ -370,6 +371,13 @@ async fn route(app: Arc<App>, ip: IpAddr, op: String, args: Map, req: Request) -
             Err(_) => return Ok(error(400, "Invalid request or upload over 25 MiB.")),
         }
     };
+    if op == "push" && engine::enabled() {
+        if method != Method::POST || h("x-glass-identity") != Some(&user.identity) {
+            return Ok(error(403, "Missing mailbox identity."));
+        }
+        return tokio::task::spawn_blocking(move || push::handle(&cookie, &session.primary, &body))
+            .await?;
+    }
     if op == "oauth-finish" && method == Method::POST && engine::enabled() {
         return tokio::task::spawn_blocking(move || oauth::finish(&cookie, session, &body)).await?;
     }
@@ -594,6 +602,7 @@ async fn main() -> Result<()> {
     auth::initialize(&db()?)?;
     if engine::enabled() {
         engine::start()?;
+        push::start();
     }
     let state = Arc::new(App {
         schema,

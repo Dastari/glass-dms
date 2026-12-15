@@ -1,9 +1,15 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import {
+  useEffectEvent,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useQuery } from "@tanstack/react-query";
 import { SettingRow } from "glass-ux/setting-row";
 import { Switch } from "glass-ux/switch";
 import { toast } from "glass-ux/toast";
-import { getPage, type Session, type Summary } from "./api";
+import { api, getPage, type Session, type Summary } from "./api";
 
 const changed = "glass-mail-notifications";
 function subscribe(refresh: () => void) {
@@ -34,43 +40,147 @@ function enabled(s: Session) {
 function useEnabled(s: Session) {
   return useSyncExternalStore(subscribe, () => enabled(s));
 }
-export function NotificationSetting({ session }: { session: Session }) {
-  const on = useEnabled(session);
-  const access = useSyncExternalStore(subscribe, permission);
-  async function toggle(next: boolean) {
+const supportsPush = () =>
+  window.isSecureContext &&
+  "serviceWorker" in navigator &&
+  "PushManager" in window;
+function useBackground(session: Session) {
+  return useSyncExternalStore(subscribe, () => {
     try {
-      if (next && (await Notification.requestPermission()) !== "granted") {
-        toast.info(
-          "Allow notifications in your browser’s site settings to receive mail alerts.",
-        );
-        return;
-      }
-      localStorage.setItem(key(session), next ? "on" : "off");
+      return (
+        supportsPush() &&
+        enabled(session) &&
+        localStorage.getItem(key(session) + ".background") === "on"
+      );
     } catch {
-      toast.danger("Could not update browser notifications.");
+      return false;
+    }
+  });
+}
+function filters(session: Session) {
+  return session.mailboxes.map(({ email, protocol }) => {
+    let tags = ["spam", "phishing"];
+    try {
+      const saved = JSON.parse(
+        localStorage.getItem(
+          "glass-mail.cleanup." +
+            JSON.stringify([session.primaryEmail, email, protocol]),
+        ) ?? "null",
+      );
+      if (Array.isArray(saved) && saved.length) tags = saved;
+    } catch {}
+    return { email, protocol, tags };
+  });
+}
+async function register(session: Session, subscription: PushSubscription) {
+  const result = await api<{ count: number }>("push", {
+    action: "subscribe",
+    subscription: subscription.toJSON(),
+    filters: filters(session),
+  });
+  if (result.count < session.mailboxes.filter((m) => !m.disabled).length)
+    toast.info("Reconnect unavailable mailboxes to receive all alerts.");
+}
+async function disablePush(session: Session) {
+  await api("push", { action: "unsubscribe" });
+  localStorage.removeItem(key(session) + ".background");
+  const registration = await navigator.serviceWorker.getRegistration();
+  const sub = await registration?.pushManager.getSubscription();
+  await sub?.unsubscribe();
+}
+export function NotificationSetting({ session }: { session: Session }) {
+  const on = useEnabled(session),
+    background = useBackground(session);
+  const access = useSyncExternalStore(subscribe, permission);
+  const [busy, setBusy] = useState(false);
+  const ready = useQuery({
+    queryKey: ["push-key", session.primaryEmail],
+    enabled: supportsPush() && on,
+    retry: 1,
+    queryFn: async () => {
+      const { key } = await api<{ key: string }>("push", { action: "key" });
+      const registration = await navigator.serviceWorker.getRegistration();
+      if (!registration?.active)
+        throw Error("Reload Glass Mail to activate background notifications.");
+      return {
+        registration,
+        applicationServerKey: Uint8Array.from(
+          atob(key.replaceAll("-", "+").replaceAll("_", "/")),
+          (c) => c.charCodeAt(0),
+        ),
+      };
+    },
+  });
+  async function toggle(next: boolean, push = false) {
+    setBusy(true);
+    try {
+      if (push && next && ready.data) {
+        const { registration, applicationServerKey } = ready.data;
+        const sub = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey,
+        });
+        await register(session, sub);
+        localStorage.setItem(key(session) + ".background", "on");
+      } else {
+        if (!next && background) await disablePush(session);
+        if (!push) {
+          if (next && (await Notification.requestPermission()) !== "granted") {
+            toast.info(
+              "Allow notifications in your browser’s site settings to receive mail alerts.",
+            );
+            return;
+          }
+          localStorage.setItem(key(session), next ? "on" : "off");
+        }
+      }
+    } catch (e) {
+      toast.danger((e as Error).message || "Could not update notifications.");
     } finally {
+      setBusy(false);
       window.dispatchEvent(new Event(changed));
     }
   }
   return (
-    <SettingRow
-      label="Browser notifications"
-      description={
-        access === "unsupported"
-          ? "Notifications require a supported browser and a secure connection."
-          : access === "denied"
-            ? "Notifications are blocked in your browser’s site settings."
-            : "Show the sender and subject of new unread Inbox mail in the active mailbox while Glass Mail is open on this device. Skip Cleanup categories."
-      }
-      control={
-        <Switch
-          aria-label="Browser notifications"
-          checked={on}
-          disabled={access === "denied" || access === "unsupported"}
-          onCheckedChange={(next) => void toggle(next)}
+    <>
+      <SettingRow
+        label="Browser notifications"
+        description={
+          access === "unsupported"
+            ? "Use a supported browser over HTTPS. On iPhone or iPad, add Glass Mail to your Home Screen and open it there."
+            : access === "denied"
+              ? "Notifications are blocked in your browser’s site settings."
+              : "Show the sender and subject for new unread Inbox mail. Skip Cleanup categories. By default this covers the active mailbox while Glass Mail is open."
+        }
+        control={
+          <Switch
+            aria-label="Browser notifications"
+            checked={on}
+            disabled={busy || access === "denied" || access === "unsupported"}
+            onCheckedChange={(next) => void toggle(next)}
+          />
+        }
+      />
+      {on && (
+        <SettingRow
+          label="Background notifications"
+          description={
+            !supportsPush()
+              ? "Web Push is unavailable in this browser."
+              : (ready.error?.message ??
+                "Check all mailboxes even when Glass Mail is closed. Glass DMS uses encrypted access to linked accounts until you sign out or your session expires.")
+          }
+          control={
+            <Switch
+              aria-label="Background notifications"
+              checked={background}
+              disabled={busy || (!background && !ready.data)}
+              onCheckedChange={(next) => void toggle(next, true)}
+            />
+          }
         />
-      }
-    />
+      )}
+    </>
   );
 }
 
@@ -116,7 +226,45 @@ async function show(session: Session, items: Summary[], generation: string) {
   }
 }
 export function useInboxNotifications(session: Session, tags: string[]) {
-  const on = useEnabled(session) && session.protocol !== "account";
+  const background = useBackground(session);
+  const on =
+    useEnabled(session) && !background && session.protocol !== "account";
+  const syncKey = JSON.stringify([session.identity, session.mailboxes, tags]);
+  const current = useRef(session);
+  current.current = session;
+  useEffect(() => {
+    if (!background) return;
+    let stopped = false;
+    async function sync() {
+      const s = current.current;
+      try {
+        const reg = await navigator.serviceWorker.getRegistration();
+        const sub = await reg?.pushManager.getSubscription();
+        if (stopped) return;
+        if (!sub) {
+          localStorage.removeItem(key(s) + ".background");
+          window.dispatchEvent(new Event(changed));
+          toast.info(
+            "Re-enable background notifications in Settings to refresh your subscription.",
+          );
+          return;
+        }
+        await register(s, sub);
+      } catch {
+        if (!stopped)
+          toast.danger("Could not sync background notifications.", {
+            action: { label: "Retry", onClick: () => void sync() },
+          });
+      }
+    }
+    const timer = setTimeout(() => void sync(), 350);
+    window.addEventListener("online", sync);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      window.removeEventListener("online", sync);
+    };
+  }, [background, syncKey]);
   const { data, isFetchedAfterMount } = useQuery({
     queryKey: ["messages", "INBOX", "", "all", 0, "newest"],
     queryFn: () => getPage("INBOX", "", "all", 0, "newest"),
@@ -168,4 +316,49 @@ export function useInboxNotifications(session: Session, tags: string[]) {
         toast.danger("Your browser could not display a mail notification."),
       );
   }, [data, isFetchedAfterMount, on, session, tags]);
+}
+
+// Opaque mailbox hashes keep email addresses out of URLs, history and logs.
+export function useNotificationInbox(
+  session: Session,
+  open: (m: Session["mailboxes"][number]) => void,
+) {
+  const receive = useEffectEvent(async (inbox: string) => {
+    if (!/^[A-Za-z0-9_-]{43}$/.test(inbox)) return;
+    for (const mailbox of session.mailboxes) {
+      if (mailbox.disabled) continue;
+      const bytes = new TextEncoder().encode(
+        JSON.stringify([session.primaryEmail, mailbox.email, mailbox.protocol]),
+      );
+      const digest = new Uint8Array(
+        await crypto.subtle.digest("SHA-256", bytes),
+      );
+      const hash = btoa(String.fromCharCode(...digest))
+        .replaceAll("+", "-")
+        .replaceAll("/", "_")
+        .replaceAll("=", "");
+      if (hash === inbox) {
+        open(mailbox);
+        return;
+      }
+    }
+  });
+  useEffect(() => {
+    if (!supportsPush()) return;
+    if (location.hash.startsWith("#inbox=")) {
+      const target = location.hash.slice(7);
+      history.replaceState(
+        history.state,
+        "",
+        location.pathname + location.search,
+      );
+      void receive(target);
+    }
+    const handler = (event: MessageEvent) => {
+      if (event.data?.type === "open-inbox") void receive(event.data.inbox);
+    };
+    navigator.serviceWorker.addEventListener("message", handler);
+    return () =>
+      navigator.serviceWorker.removeEventListener("message", handler);
+  }, []);
 }

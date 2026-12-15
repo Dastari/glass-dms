@@ -1466,3 +1466,32 @@ body,
 .mail-nav nav > .nav-empty {flex:1 0 1rem;min-height:1rem}
 .trash-children {padding-inline-start:1.25rem;min-width:0}
 .trash-children:empty {display:none}
+
+.rows {
+  overscroll-behavior-y: contain;
+}
+.pull-refresh {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  color: var(--accent-text);
+  overflow: hidden;
+  font-size: 0.9rem;
+  pointer-events: none;
+}
+.pull-refresh svg {
+  width: 18px;
+  height: 18px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pull-refresh[data-loading] svg {
+    animation: mail-refresh 1s linear infinite;
+  }
+}
+@keyframes mail-refresh {
+  to {
+    transform: rotate(360deg);
+  }
+}
