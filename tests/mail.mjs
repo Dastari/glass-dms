@@ -277,6 +277,16 @@ try {
   );
   await row.click();
   await page.waitForFunction((s) => document.title.startsWith(s), subject);
+  // HtmlMessage samples the active palette on the next animation frame.
+  // Wait for the themed srcdoc before resolving the sandboxed frame.
+  await page
+    .locator('iframe[title="Email content"]')
+    .evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
   await page
     .frameLocator('iframe[title="Email content"]')
     .locator("body strong")
