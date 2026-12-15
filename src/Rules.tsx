@@ -62,6 +62,7 @@ const text = {
   notEquals: "isn’t",
   starts: "starts with",
   ends: "ends with",
+  ai: "GlassAI evaluation",
 };
 const size = {
   greater: "greater than",
@@ -85,6 +86,7 @@ const actions = {
 type Condition = {
   field: keyof typeof fields;
   op: keyof typeof text | keyof typeof size;
+  threshold?: number;
   value: string;
 };
 type Action = {
@@ -224,7 +226,11 @@ function Conditions({
                   update({
                     field,
                     ...((field === "size") !== numeric
-                      ? { op: numeric ? "contains" : "greater", value: "" }
+                      ? {
+                          op: numeric ? "contains" : "greater",
+                          value: "",
+                          threshold: undefined,
+                        }
                       : {}),
                   })
                 }
@@ -234,10 +240,40 @@ function Conditions({
                 label={`Comparison ${i + 1}`}
                 options={numeric ? size : text}
                 value={c.op}
-                change={(op) => update({ op })}
+                change={(op) =>
+                  update({
+                    op,
+                    threshold: op === "ai" ? (c.threshold ?? 80) : undefined,
+                  })
+                }
               />
             </div>
-            {numeric ? (
+            {c.op === "ai" ? (
+              <div className="rule-ai-condition">
+                <Field label="Question about this field">
+                  <Input
+                    required
+                    maxLength={500}
+                    value={c.value}
+                    onChange={(e) => update({ value: e.target.value })}
+                    placeholder="Ask a yes/no question…"
+                    aria-label={`Value ${i + 1}`}
+                  />
+                </Field>
+                <Field label="Yes above">
+                  <PercentInput
+                    required
+                    min={50}
+                    max={99}
+                    step={1}
+                    value={
+                      Number.isNaN(c.threshold) ? null : (c.threshold ?? 80)
+                    }
+                    onValueChange={(v) => update({ threshold: v ?? NaN })}
+                  />
+                </Field>
+              </div>
+            ) : numeric ? (
               <ByteSizeInput
                 size="sm"
                 className="rule-value"
@@ -385,6 +421,8 @@ function phrase(c: Condition) {
     attachment: "attachment name",
     size: "message size",
   }[c.field];
+  if (c.op === "ai")
+    return `GlassAI answers “Yes” to “${c.value || "…"}” about the ${field} with over ${Number.isInteger(c.threshold) ? c.threshold : "…"}% confidence`;
   const op = { ...text, greater: "is greater than", less: "is less than" }[
     c.op
   ];
@@ -510,7 +548,7 @@ function steps(rule: Rule, ai: boolean) {
           : rule.conditions.length === 1
             ? phrase(rule.conditions[0])
             : `Match ${rule.match} · ${rule.conditions.length} conditions`,
-      data: "arrival",
+      data: rule.conditions.some((c) => c.op === "ai") ? "ai" : "arrival",
       parentId: null,
     },
   ];
@@ -702,6 +740,16 @@ function Outcome({
 
 function valid(rule: Rule, ai: boolean, session: Session) {
   if (!rule.name.trim()) return "Name this rule.";
+  if (
+    rule.conditions.some(
+      (c) =>
+        c.op === "ai" &&
+        (!Number.isInteger(c.threshold) ||
+          c.threshold! < 50 ||
+          c.threshold! > 99),
+    )
+  )
+    return "Choose a whole number from 50 to 99 for GlassAI confidence.";
   if (rule.conditions.some((c) => !c.value.trim()))
     return "Enter a value for each condition.";
   if (
@@ -955,6 +1003,13 @@ function RuleEditor({
                   {(!ai || step === "conditions") && (
                     <>
                       <Conditions rule={rule} set={patch} />
+                      {rule.conditions.some((c) => c.op === "ai") &&
+                        !session.providers.includes("Jev") && (
+                          <Notice>
+                            Ask an administrator to enable GlassAI before
+                            activating this rule.
+                          </Notice>
+                        )}
                       {ai ? (
                         <Button
                           type="button"

@@ -583,7 +583,16 @@ try {
   await page.getByRole("option", { name: "Message size" }).click();
   await field("Value 1").fill("1.5 MiB");
   await field("Value 1").blur();
-  await button("Add condition").waitFor();
+  await button("Add condition").click();
+  await field("Field 2").click();
+  await page.getByRole("option", { name: "Reply-To", exact: true }).click();
+  await field("Comparison 2").click();
+  await page.getByRole("option", { name: "GlassAI evaluation" }).click();
+  await field("Question about this field").fill("Is this a sales address?");
+  assert.match(
+    await preview.innerText(),
+    /sales address.*Reply-To address.*80%/,
+  );
   await button("Add action").click();
   await page.getByRole("menuitem", { name: "Copy to folder" }).click();
   await field("Destination mailbox 1").click();
@@ -595,6 +604,12 @@ try {
   await button("Save rule").click();
   await button("Edit Carbon copy").waitFor();
   assert.equal(incoming.pop.rules[1].conditions[0].value, "1572864");
+  assert.deepEqual(incoming.pop.rules[1].conditions[1], {
+    field: "replyTo",
+    op: "ai",
+    value: "Is this a sales address?",
+    threshold: 80,
+  });
   assert.deepEqual(incoming.pop.rules[1].branches[0].actions, [
     { kind: "copy", mailbox: address, protocol: "imap", folder: "INBOX" },
   ]);

@@ -24,7 +24,7 @@ impl Rule {
             .filter(|a| !a.mailbox.is_empty())
     }
     pub fn uses_jev(&self) -> bool {
-        !self.question.is_empty()
+        !self.question.is_empty() || self.conditions.iter().any(|c| c.op == "ai")
     }
 }
 
@@ -34,6 +34,8 @@ struct Condition {
     field: String,
     op: String,
     value: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    threshold: Option<u8>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -84,6 +86,20 @@ pub(crate) fn validate(rules: &[Rule]) -> Result<()> {
                 text(&c.value, 500),
                 "Enter a condition value of up to 500 characters."
             );
+            if c.op == "ai" {
+                ensure!(
+                    matches!(
+                        c.field.as_str(),
+                        "from" | "to" | "cc" | "subject" | "body" | "replyTo" | "attachment"
+                    ) && matches!(c.threshold, Some(50..=99)),
+                    "Choose a text field and a GlassAI confidence threshold from 50 to 99%."
+                );
+                continue;
+            }
+            ensure!(
+                c.threshold.is_none(),
+                "Only GlassAI comparisons use confidence."
+            );
             if c.field == "size" {
                 ensure!(
                     matches!(c.op.as_str(), "greater" | "less" | "equals" | "notEquals")
@@ -103,7 +119,7 @@ pub(crate) fn validate(rules: &[Rule]) -> Result<()> {
                 );
             }
         }
-        if rule.uses_jev() {
+        if !rule.question.is_empty() {
             ensure!(
                 text(&rule.question, 2000) && (2..=12).contains(&rule.branches.len()),
                 "Enter a GlassAI question of up to 2000 characters and 2 to 12 answers."
@@ -230,7 +246,7 @@ fn plan(
             .any(|r| r.conditions.iter().any(|c| c.field == field))
     };
     let checks_body = needs("body");
-    let asks_jev = active.clone().any(Rule::uses_jev);
+    let asks_jev = active.clone().any(|r| !r.question.is_empty());
     let parser = MessageParser::default();
     let m = if checks_body || asks_jev || needs("attachment") {
         parser.parse(raw)
@@ -279,16 +295,42 @@ fn plan(
     ]);
     let mut copies = 0;
     for rule in active {
-        let matches = |c: &Condition| c.matches(&values, raw.len() as u64);
-        let matched = if rule.r#match == "any" {
-            rule.conditions.is_empty() || rule.conditions.iter().any(matches)
-        } else {
-            rule.conditions.iter().all(matches)
-        };
+        // Resolve inexpensive local predicates first. Only disclose a field if
+        // its answer can still affect the result of the rule.
+        let any = rule.r#match == "any";
+        let mut matched = rule.conditions.is_empty() || !any;
+        let local = rule.conditions.iter().filter(|c| c.op != "ai");
+        let ai = rule.conditions.iter().filter(|c| c.op == "ai");
+        for c in local.chain(ai) {
+            matched = if c.op == "ai" {
+                let key = c.field.as_str();
+                let limit = if key == "body" { 12000 } else { 1000 };
+                let value = match key {
+                    "body" => body.chars().take(limit).collect::<String>(),
+                    "subject" => subject.chars().take(limit).collect(),
+                    _ => values[key].join(", ").chars().take(limit).collect(),
+                };
+                !value.trim().is_empty()
+                    && decisions::rule_answer(
+                        json!({(key):value}),
+                        &c.value,
+                        &[
+                            ("Yes", c.threshold.context("Missing confidence")?),
+                            ("No", 0),
+                        ],
+                        &mut send,
+                    )? == Some(0)
+            } else {
+                c.matches(&values, raw.len() as u64)
+            };
+            if matched == any {
+                break;
+            }
+        }
         if !matched {
             continue;
         }
-        let branch = if rule.uses_jev() {
+        let branch = if !rule.question.is_empty() {
             let evidence = json!({
                 "sender":values["from"].join(", ").chars().take(1000).collect::<String>(),
                 "replyTo":values["replyTo"].join(", ").chars().take(1000).collect::<String>(),
@@ -338,6 +380,34 @@ mod tests {
 
     fn parse(value: Value) -> Vec<Rule> {
         serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn field_evaluation_short_circuits_and_limits_evidence() -> Result<()> {
+        let mut rule = json!({"name":"Sales","enabled":true,"match":"all","question":"","conditions":[
+            {"field":"replyTo","op":"ai","value":"Is this a sales address?","threshold":80},
+            {"field":"subject","op":"contains","value":"sale"}
+        ],"branches":[{"answer":"","threshold":0,"actions":[{"kind":"flag","folder":""}]}]});
+        let rules = parse(json!([rule]));
+        assert!(rules[0].uses_jev());
+        for p in [0.2, 0.8, 0.81] {
+            let actions = plan(&rules, MAIL, |payload| {
+                assert_eq!(
+                    serde_json::from_str::<Value>(payload["state"].as_str().unwrap())?,
+                    json!({"replyTo":"sales@example.test"})
+                );
+                Ok(json!({"answers":{"rule":{"type":"noul","noul":p}}}))
+            })?;
+            assert_eq!(actions.len(), usize::from(p > 0.8));
+        }
+        rule["match"] = json!("any");
+        assert_eq!(plan(&parse(json!([rule])), MAIL, |_| panic!())?.len(), 1);
+        rule["match"] = json!("all");
+        rule["conditions"][1]["value"] = json!("missing");
+        assert!(plan(&parse(json!([rule])), MAIL, |_| panic!())?.is_empty());
+        rule["conditions"][0]["threshold"] = json!(100);
+        assert!(validate(&parse(json!([rule]))).is_err());
+        Ok(())
     }
 
     #[test]

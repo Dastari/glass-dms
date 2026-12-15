@@ -230,3 +230,16 @@
     padding-block: 0.45rem;
   }
 }
+.rule-ai-condition {
+  order: 1;
+  flex: 1 0 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 8rem;
+  gap: 0.6rem;
+  padding: 0.35rem;
+}
+@media (max-width: 540px) {
+  .rule-ai-condition {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

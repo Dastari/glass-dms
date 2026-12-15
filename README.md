@@ -149,6 +149,8 @@ Select a step in the decision tree to edit it. The summary at the bottom describ
 
 Use **Safe senders** in mailbox settings to list individual addresses or exact domains for this mailbox or all mailboxes under your sign-in. Subdomains need their own entries. VIP and safe senders skip automatic GlassAI questions. Ordinary rules, blocked-sender handling and manual **Process** still apply. The From address alone does not prove identity.
 
+For a yes/no test on a single field, choose **Add condition → Reply-To → GlassAI evaluation**, enter “Is this a sales address?” and set **Yes above**. The default requires more than 80% confidence. An empty field never matches. Text fields support this comparison, while message size uses numeric comparisons. Local comparisons run first. If they already determine the result, the rule skips the AI comparison. Each AI comparison sends its question and only the selected field, up to 12,000 characters for the body or 1,000 for other fields. Attachment names exclude file contents.
+
 Choose **Then → Add action → Ask GlassAI** to choose actions by answer. An administrator must configure the provider first. Only matching mail goes to GlassAI. The request includes the question, answer choices, sender, Reply-To, subject and up to 12,000 body characters. It excludes attachment contents. Choose Yes and No for a binary question or supply named choices. The winning answer must exceed its threshold. Exactly 80% does not pass an 80% threshold. Empty actions continue to the next rule.
 
 - For games mail, ask “Is this related to computer games?” with no conditions. On Yes above 80%, move to the existing Games folder. Leave No empty.
