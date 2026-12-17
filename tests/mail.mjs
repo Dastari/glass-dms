@@ -159,7 +159,7 @@ try {
       ]
     : [];
   await page
-    .locator(".compose input[type=file]")
+    .locator(".compose footer input[type=file]")
     .last()
     .setInputFiles([
       ...media,
@@ -178,7 +178,7 @@ try {
         ),
       },
     ]);
-  await page.locator(".compose .lucide-paperclip").waitFor();
+  await page.locator(".compose footer .lucide-paperclip").waitFor();
   await page.getByText("notes.txt", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Send", exact: true }).click();
   const unsend = page.getByRole("button", { name: "Unsend", exact: true });
@@ -555,6 +555,7 @@ try {
   await page.getByRole("button", { name: "Reply", exact: true }).click();
   const composer = page.locator(".reader.compose");
   await composer
+    .frameLocator(".compose-editor iframe")
     .locator("blockquote")
     .filter({ hasText: "Hello from Glass Mail" })
     .waitFor();
@@ -567,8 +568,11 @@ try {
     document.activeElement?.matches(".fa-rich-text-editable"),
   );
   assert.doesNotMatch(
-    await composer.locator(".fa-rich-text-editable").innerHTML(),
-    /color-scheme|color-mix|background-color/,
+    await composer
+      .frameLocator(".compose-editor iframe")
+      .locator("body")
+      .innerHTML(),
+    /color-scheme|color-mix|prefers-color-scheme/,
   );
   await page.keyboard.insertText("Top reply");
   const paras = await composer

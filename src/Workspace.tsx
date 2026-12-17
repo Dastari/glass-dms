@@ -17,7 +17,6 @@ import { useMailHistory, type Receipt } from "./useMailHistory";
 import { Undo2 } from "lucide-react";
 import { useProcess, Tags, MailboxMenu, urgent, type Scope } from "./Process";
 import { Sparkles, BrushCleaning } from "lucide-react";
-import TurndownService from "turndown";
 import { IconGitBranch } from "glass-ux/icons";
 import { Tooltip } from "glass-ux/tooltip";
 import { MailFlow } from "./MailFlow";
@@ -73,7 +72,13 @@ import { EmptyState } from "glass-ux/empty-state";
 import { useEffect, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "glass-ux/button";
-import DOMPurify from "dompurify";
+import {
+  HtmlMessage,
+  cleanHtml,
+  remapImages,
+  alternative,
+  escapeLines,
+} from "./HtmlMessage";
 import {
   Mail,
   Inbox,
@@ -574,121 +579,6 @@ function stamp(t: number, full = false) {
 }
 const label = (address: string) =>
   address.split("<")[0].trim().replace(/^"|"$/g, "") || address;
-function cleanHtml(body: string) {
-  const fragment = DOMPurify.sanitize(body, {
-    RETURN_DOM_FRAGMENT: true,
-    ALLOWED_TAGS: [
-      "p",
-      "div",
-      "span",
-      "br",
-      "b",
-      "strong",
-      "s",
-      "del",
-      "h5",
-      "h6",
-      "em",
-      "i",
-      "u",
-      "h1",
-      "h2",
-      "h3",
-      "h4",
-      "ul",
-      "ol",
-      "li",
-      "table",
-      "tbody",
-      "thead",
-      "tr",
-      "td",
-      "th",
-      "blockquote",
-      "pre",
-      "code",
-      "hr",
-      "a",
-    ],
-    ALLOWED_ATTR: [
-      "href",
-      "style",
-      "colspan",
-      "rowspan",
-      "align",
-      "bgcolor",
-      "cellspacing",
-      "cellpadding",
-    ],
-    ALLOWED_URI_REGEXP: /^(https?:|mailto:)/i,
-  });
-  if (!fragment) return "";
-  const allowed =
-    /^(color|background-color|text-align|font-(size|weight|style)|line-height|text-decoration|border(-collapse|-color|-style|-width|-radius)?|padding(-(left|right|top|bottom))?|margin(-(left|right|top|bottom))?)$/;
-  for (const el of fragment.querySelectorAll<HTMLElement>("[style]")) {
-    const clean = document.createElement("span").style;
-    for (const key of Array.from(el.style)) {
-      const value = el.style.getPropertyValue(key);
-      if (
-        allowed.test(key) &&
-        !/(url|var|expression|attr|image)\s*\(/i.test(value)
-      )
-        clean.setProperty(key, value);
-    }
-    el.style.cssText = clean.cssText;
-  }
-  for (const a of fragment.querySelectorAll<HTMLAnchorElement>("a[href]")) {
-    a.target = "_blank";
-    a.rel = "noopener noreferrer";
-  }
-  const root = document.createElement("div");
-  root.append(fragment);
-  return root.innerHTML;
-}
-// Only this sandboxed document receives reader colours. Quotes use cleanHtml directly.
-function HtmlMessage({ body, dark }: { body: string; dark: boolean }) {
-  const { appearance } = useAppearance();
-  const [ink, setInk] = useState({ text: "#eeeef2", link: "#91bfff" });
-  useEffect(() => {
-    if (!dark) return;
-    // Glass UX applies its palette to the root after the appearance render.
-    const frame = requestAnimationFrame(() => {
-      const probe = document.createElement("span");
-      document.body.append(probe);
-      function color(token: string) {
-        probe.style.color = `var(--${token})`;
-        return getComputedStyle(probe).color;
-      }
-      setInk({ text: color("fg"), link: color("accent-text") });
-      probe.remove();
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [dark, appearance]);
-  const markup = useMemo(() => cleanHtml(body), [body]);
-  const colors = dark
-    ? `
-    :root {color-scheme:dark;background:transparent}
-    body {color:${ink.text};background:transparent}
-    body * {background-color:transparent!important;color:inherit!important;border-color:color-mix(in srgb,currentColor 25%,transparent)!important}
-    a[href] {color:${ink.link}!important;text-decoration:underline!important}
-    a[href][style*="background-color"] {background-color:color-mix(in srgb,currentColor 16%,transparent)!important}
-  `
-    : "body{color:#202025;background:white}";
-  return (
-    <iframe
-      title="Email content"
-      style={{ colorScheme: dark ? "dark" : "light" }}
-      sandbox="allow-popups allow-popups-to-escape-sandbox"
-      referrerPolicy="no-referrer"
-      srcDoc={
-        '<meta http-equiv="Content-Security-Policy" content="default-src &apos;none&apos;; style-src &apos;unsafe-inline&apos;"><style>body{font:17px/1.55 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;overflow-wrap:anywhere;-webkit-font-smoothing:antialiased} table{max-width:100%}' +
-        colors +
-        "</style>" +
-        markup
-      }
-    />
-  );
-}
 export function Workspace({
   session,
   logout,
@@ -1155,24 +1045,25 @@ export function Workspace({
     d.Subject =
       (forward ? "Fwd: " : "Re: ") +
       current.subject.replace(forward ? /^fwd:\s*/i : /^re:\s*/i, "");
-    const escapeText = (text: string) =>
-      text.replace(/([\\`*_{}[\]()<>#+.!|~-])/g, "\\$1");
-    const plain = current.html
-      ? new TurndownService({ headingStyle: "atx" }).turndown(
-          cleanHtml(current.body),
-        )
-      : escapeText(current.body);
-    d.body =
-      "\n\n" +
+    const attribution =
       (stamp(current.date, true)
         ? "On " + stamp(current.date, true) + ", "
         : "") +
-      escapeText(current.sender) +
-      " wrote:\n" +
-      (plain || "")
-        .split("\n")
-        .map((s) => "> " + s)
-        .join("\n");
+      current.sender +
+      " wrote:";
+    const label = document.createElement("p");
+    label.textContent = attribution;
+    const original = current.html
+      ? cleanHtml(current.body)
+      : "<p>" + escapeLines(current.body) + "</p>";
+    d.html =
+      mode === "edit"
+        ? original
+        : "<p><br></p><p><br></p>" +
+          label.outerHTML +
+          '<blockquote type="cite" style="margin:0 0 0 .5em;padding-left:1em;border-left:3px solid #8c9bb3">' +
+          original +
+          "</blockquote>";
     if (!forward) {
       d["In-Reply-To"] = current.messageId;
       d.References = [current.references, current.messageId]
@@ -1187,22 +1078,47 @@ export function Workspace({
       d.Cc = current.cc;
       d.Bcc = current.bcc;
       d.Subject = current.subject;
-      d.body = plain || "";
       d["In-Reply-To"] = current.inReplyTo;
       d.References = current.references;
     }
-    d.markdown = d.body;
-    if ((forward || mode === "edit") && current.attachments.length) {
+    let files: { id: string }[] = [];
+    const copies = current.attachments.filter(
+      (a) =>
+        forward ||
+        mode === "edit" ||
+        (a.cid && d.html?.includes('src="cid:' + a.cid + '"')),
+    );
+    if (copies.length) {
       const data = new FormData();
-      for (const a of current.attachments) {
+      for (const a of copies) {
         const response = await fetch(
           "/api/download?" + params({ ...target, part: String(a.index) }),
         );
         if (!response.ok) throw Error("Could not copy attachment " + a.name);
         data.append("files", await response.blob(), a.name);
       }
-      await api("drafts", d);
-      await api("draft-files?draft=" + encodeURIComponent(d.id), data);
+      files = await api<{ id: string }[]>(
+        "draft-files?draft=" + encodeURIComponent(d.id),
+        data,
+      );
+    }
+    const inline = new Set<string>();
+    d.html = remapImages(d.html, (cid) => {
+      const index = copies.findIndex((a) => a.cid === cid);
+      if (index < 0) return;
+      const id = files[index].id;
+      inline.add(id);
+      return "cid:" + id + "@glass-mail";
+    });
+    d.inlineIds = [...inline];
+    d.body = alternative(d.html);
+    if (files.length) {
+      try {
+        await api("drafts", d);
+      } catch (error) {
+        await api("drafts", { id: d.id }, "DELETE");
+        throw error;
+      }
     }
     void qc.invalidateQueries({ queryKey: ["folders"] });
     setDraft(d);
@@ -3489,6 +3405,13 @@ export function Workspace({
             current.body.trim() === current.reaction ? null : current.html ? (
               <HtmlMessage
                 body={current.body}
+                images={current.attachments
+                  .filter((a) => a.cid)
+                  .map((a) => [
+                    a.cid!,
+                    "/api/download?" +
+                      params({ ...ref, part: String(a.index) }),
+                  ])}
                 dark={resolvedMode === "dark" && useDarkColors}
               />
             ) : (

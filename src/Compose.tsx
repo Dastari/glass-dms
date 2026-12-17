@@ -6,7 +6,13 @@ import { AttachmentChip } from "glass-ux/ai";
 import { ContextMenu } from "glass-ux/context-menu";
 import { TagInput } from "glass-ux/tag-input";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { RichTextInput } from "glass-ux/rich-text";
+import {
+  cleanHtml,
+  escapeLines,
+  alternative,
+  imagePreview,
+} from "./HtmlMessage";
+import { RichTextInput, type RichTextHandle } from "glass-ux/rich-text";
 import { Select } from "glass-ux/select";
 import MarkdownIt from "markdown-it";
 
@@ -27,54 +33,37 @@ import { Send, Paperclip, Trash2, Copy, Eye } from "lucide-react";
 import { api, params, type Session, type Draft } from "./api";
 
 const renderer = new MarkdownIt({ html: false, breaks: true });
-// Parse inert HTML so generating the alternative never requests linked images.
-function alternative(html: string) {
-  const template = document.createElement("template");
-  template.innerHTML = html;
-  function text(node: Node): string {
-    if (node.nodeType === Node.TEXT_NODE) return node.textContent || "";
-    const children = Array.from(node.childNodes, text).join("");
-    switch (node.nodeName) {
-      case "BR":
-        return "\n";
-      case "LI":
-        return "• " + children.trim() + "\n";
-      case "BLOCKQUOTE":
-        return (
-          children
-            .trim()
-            .split("\n")
-            .map((line) => "> " + line)
-            .join("\n") + "\n"
-        );
-      case "A": {
-        const href = (node as HTMLAnchorElement).getAttribute("href");
-        return href && href !== children
-          ? children + " <" + href + ">"
-          : children;
-      }
-      case "IMG":
-        return (node as HTMLImageElement).alt;
-      default:
-        return children;
-    }
-  }
-  return text(template.content).trimEnd();
+// Migrate legacy local drafts once. Never round-trip authored HTML through Markdown.
+function openDraft(draft: Draft): Draft {
+  const legacy = draft.markdown || draft.body;
+  const html = cleanHtml(
+    draft.html ||
+      renderer
+        .render(legacy)
+        .replace(
+          /src="\/glass-inline\/([a-f0-9-]{36})"/g,
+          'src="cid:$1@glass-mail"',
+        ) + (draft.originalHtml || ""),
+  );
+  return { ...draft, html, markdown: "", originalHtml: "" };
 }
+
+function saved(draft: Draft) {
+  const html = cleanHtml(draft.html || "");
+  return { ...draft, html, body: alternative(html) };
+}
+
 function withSignature(draft: Draft, signature: string): Draft {
-  const original = draft.markdown ?? draft.body;
+  const original = draft.html || "<p><br></p>";
   const previous = draft.insertedSignature;
-  // If a user has edited or removed the signature, keep their changes.
   if (previous && !original.includes(previous)) return draft;
-  const next = signature.trim()
-    ? "\n\n" + signature.replace(/([\\`*_{}[\]()<>#+.!|~\-])/g, "\\$1")
-    : "";
-  const quote = original.search(/\n\n(?:On |[^\n]+ wrote:)/);
+  const next = signature.trim() ? "<p>" + escapeLines(signature) + "</p>" : "";
+  const quote = original.search(/<p>[^<]* wrote:<\/p>\s*<blockquote/i);
   const offset = quote < 0 ? original.length : quote;
-  const markdown = previous
+  const html = previous
     ? original.replace(previous, () => next)
     : original.slice(0, offset) + next + original.slice(offset);
-  return { ...draft, body: markdown, markdown, insertedSignature: next };
+  return { ...draft, html, insertedSignature: next };
 }
 
 type Recipient = "To" | "Cc" | "Bcc";
@@ -104,14 +93,16 @@ export function Compose({
   session: Session;
   finish: (notice: string) => void;
 }) {
-  const [draft, setDraft] = useState(() =>
-      session.settings.signature &&
-      initial.insertedSignature === undefined &&
-      (!initial.body || /^\s+[^\n]+ wrote:/.test(initial.body)) &&
-      (!initial.From || initial.From === session.email)
-        ? withSignature(initial, session.settings.signature)
-        : initial,
-    ),
+  const [draft, setDraft] = useState(() => {
+      const opened = openDraft(initial);
+      return session.settings.signature &&
+        initial.insertedSignature === undefined &&
+        !initial.originalId &&
+        !initial.updatedAt &&
+        (!initial.From || initial.From === session.email)
+        ? withSignature(opened, session.settings.signature)
+        : opened;
+    }),
     [files, setFiles] = useState<{ id: string; name: string; size: number }[]>(
       [],
     ),
@@ -142,41 +133,26 @@ export function Compose({
   useEffect(() => {
     if (!initial.To && !initial["In-Reply-To"]) toInput.current?.focus();
   }, [initial]);
-  // Lexical discards empty leading Markdown paragraphs when importing.
-  // Keep two editable paragraphs before the attribution (and signature).
-  const source = draft.markdown || draft.body;
-  const replying =
-    /^\n\n[^\n]+ wrote:/.test(initial.body) && !initial.originalId;
-  const markdown =
-    replying && source.startsWith("\n\n")
-      ? "\u200b\n\n\u200b" + source
-      : source;
-  const focused = useRef(false);
-  const editor = useCallback(
-    (el: HTMLDivElement | HTMLTextAreaElement | null) => {
-      if (!el || focused.current || (!initial["In-Reply-To"] && !replying))
-        return;
-      requestAnimationFrame(() => {
-        if (!el.isConnected || focused.current) return;
-        focused.current = true;
-        el.focus({ preventScroll: true });
-        if (el instanceof HTMLTextAreaElement) el.setSelectionRange(0, 0);
-        else {
-          const start = el.querySelector("p") || el;
-          window.getSelection()?.collapse(start.firstChild || start, 0);
-        }
-        el.scrollTop = 0;
-      });
-    },
-    [initial, replying],
+  const draftHref = useCallback(
+    (id: string) => "/api/draft-download?" + params({ draft: initial.id, id }),
+    [initial.id],
   );
+  const editor = useRef<RichTextHandle>(null);
+  useEffect(() => {
+    if (
+      initial.originalId ||
+      initial.updatedAt ||
+      (!initial["In-Reply-To"] && !initial.html?.includes("<blockquote"))
+    )
+      return;
+    const frame = requestAnimationFrame(() => editor.current?.focus("start"));
+    return () => cancelAnimationFrame(frame);
+  }, [initial]);
   const [preview, setPreview] = useState<{ id: string; name: string }>();
   const filesRevision = useRef(0);
   const [status, setStatus] = useState("");
   const queue = useRef(Promise.resolve()),
     timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const draftHref = (id: string) =>
-    "/api/draft-download?" + params({ draft: initial.id, id });
   const filePath = "draft-files?draft=" + encodeURIComponent(initial.id);
   useEffect(() => {
     let active = true;
@@ -190,27 +166,72 @@ export function Compose({
       active = false;
     };
   }, [filePath]);
+  const [images, setImages] = useState(new Map<string, string>());
+  useEffect(() => {
+    const controller = new AbortController();
+    for (const id of initial.inlineIds || []) {
+      void fetch(draftHref(id), { signal: controller.signal })
+        .then(async (response) => {
+          if (!response.ok) throw Error();
+          const url = await imagePreview(await response.blob());
+          if (!controller.signal.aborted)
+            setImages((prev) =>
+              new Map(prev).set("cid:" + id + "@glass-mail", url),
+            );
+        })
+        .catch(() => {
+          if (!controller.signal.aborted)
+            setError("An inline image could not be displayed.");
+        });
+    }
+    return () => controller.abort();
+  }, [initial, draftHref]);
+  const resolveImage = useCallback((src: string) => images.get(src), [images]);
+  // Serialize multi-file pastes and ordinary attachments with autosaves. The
+  // server returns the complete file list in insertion order.
+  function mutateFiles(upload: File[] | string) {
+    filesRevision.current++;
+    const task = queue.current.then(async () => {
+      let result: typeof files;
+      if (typeof upload === "string") {
+        result = await api(
+          filePath + "&id=" + encodeURIComponent(upload),
+          {},
+          "DELETE",
+        );
+      } else {
+        const data = new FormData();
+        upload.forEach((f) => data.append("files", f));
+        result = await api(filePath, data);
+      }
+      setFiles(result);
+      return result;
+    });
+    queue.current = task.then(
+      () => {},
+      () => {},
+    );
+    return task;
+  }
+  async function inlineImage(file: File) {
+    const url = await imagePreview(file);
+    const result = await mutateFiles([file]);
+    const id = result[result.length - 1].id;
+    const cid = "cid:" + id + "@glass-mail";
+    setImages((prev) => new Map(prev).set(cid, url));
+    setDraft((prev) => ({
+      ...prev,
+      inlineIds: [...(prev.inlineIds || []), id],
+    }));
+    return { kind: "image" as const, url: cid, id, label: file.name };
+  }
   async function changeFiles(upload: File[] | string) {
     if (busy) return;
-    filesRevision.current++;
     setBusy(true);
     setError("");
     try {
-      await queue.current;
-      if (typeof upload === "string")
-        setFiles(
-          await api(
-            filePath + "&id=" + encodeURIComponent(upload),
-            {},
-            "DELETE",
-          ),
-        );
-      else {
-        await api("drafts", draft);
-        const data = new FormData();
-        upload.forEach((f) => data.append("files", f));
-        setFiles(await api(filePath, data));
-      }
+      await mutateFiles(upload);
+      setDraft((prev) => ({ ...prev }));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -224,7 +245,7 @@ export function Compose({
     timer.current = setTimeout(() => {
       queue.current = queue.current
         .then(async () => {
-          await api("drafts", draft);
+          await api("drafts", saved(draft));
           void qc.invalidateQueries({ queryKey: ["drafts"] });
           if (current) setStatus("Draft saved");
         })
@@ -239,6 +260,15 @@ export function Compose({
   }, [draft, qc]);
   useImperativeHandle(dismissRef, () => () => submit("save"));
   async function submit(mode: "send" | "save" | "discard") {
+    const uploads = editor.current?.uploads();
+    if (uploads?.pending || (uploads?.failed && mode !== "discard")) {
+      setError(
+        uploads.pending
+          ? "Wait for image uploads to finish."
+          : "Retry or remove failed images first.",
+      );
+      return false;
+    }
     if (busy) return false;
     if (
       mode === "discard" &&
@@ -261,27 +291,50 @@ export function Compose({
         !initial.updatedAt &&
         !filesRevision.current
       ) {
-        if (initial.originalId) await api("drafts", { id: draft.id }, "DELETE");
+        if (
+          initial.originalId ||
+          initial.inlineIds?.length ||
+          initial.originalHtml
+        )
+          await api("drafts", { id: draft.id }, "DELETE");
         finish("");
         return true;
       }
-      const html = renderer
-        .render(markdown.replace(/\u200b(?=\n\n)/g, ""))
-        .replaceAll(
-          "<blockquote>",
-          '<blockquote style="margin:0 0 0 .5em;padding-left:1em;border-left:3px solid #8c9bb3">',
-        );
+      const { html, body } = saved(draft);
+      if (mode !== "discard") {
+        const fragment = document.createElement("template");
+        fragment.innerHTML = html;
+        for (const img of fragment.content.querySelectorAll("img")) {
+          if (
+            !files.some(
+              (f) => "cid:" + f.id + "@glass-mail" === img.getAttribute("src"),
+            )
+          )
+            throw Error(
+              "Inline image missing. Wait for loading to finish or reinsert it.",
+            );
+        }
+        if (html.includes("/api/draft-download?"))
+          throw Error("Remove the private draft link before sending.");
+      }
       const message = {
-        ...draft,
+        id: draft.id,
+        To: draft.To,
+        Cc: draft.Cc,
+        Bcc: draft.Bcc,
+        Subject: draft.Subject,
+        References: draft.References,
+        "In-Reply-To": draft["In-Reply-To"],
+        inlineFiles: draft.inlineIds?.join(",") || "",
         From: from,
         fromProtocol: protocol,
         html,
-        body: alternative(html),
+        body,
       };
       if (mode === "send" && !sender)
         throw Error("Choose a connected mailbox in From.");
       if (mode === "save") {
-        await api("drafts", draft);
+        await api("drafts", saved(draft));
         if (sender && protocol === "imap") {
           try {
             await api("save-to-mailbox", message);
@@ -318,7 +371,7 @@ export function Compose({
           )
         )
           throw Error("Check the highlighted recipient addresses.");
-        await api("drafts", draft);
+        await api("drafts", saved(draft));
         const form = new FormData();
         Object.entries(message).forEach(([k, v]) => form.append(k, String(v)));
         const deliver = async () => {
@@ -337,7 +390,7 @@ export function Compose({
           return sent;
         };
         if ((session.sendDelay ?? 10) > 0) {
-          hold(draft, deliver);
+          hold(saved(draft), deliver);
           finish("");
         } else finish(await deliver());
         return true;
@@ -398,6 +451,9 @@ export function Compose({
   function hasFiles(event: React.DragEvent) {
     return event.dataTransfer.types.includes("Files");
   }
+  const attachments = files.filter(
+    (file) => !draft.inlineIds?.includes(file.id),
+  );
   const phone = usePhone();
   const [formatting, setFormatting] = useState(false);
   const [expanded, setExpanded] = useState(Boolean(initial.Cc || initial.Bcc));
@@ -417,6 +473,11 @@ export function Compose({
       aria-label="Compose message"
       data-dragging={dragging || undefined}
       onDragOverCapture={(e) => {
+        if ((e.target as Element).closest(".fa-rich-text-editable")) {
+          if (hasFiles(e)) e.preventDefault();
+          setDragging(false);
+          return;
+        }
         if (hasFiles(e)) {
           e.preventDefault();
           e.stopPropagation();
@@ -428,8 +489,9 @@ export function Compose({
         if (!e.currentTarget.contains(e.relatedTarget as Node | null))
           setDragging(false);
       }}
-      onDropCapture={(e) => {
-        setDragging(false);
+      onDropCapture={() => setDragging(false)}
+      onDrop={(e) => {
+        // The editor consumes inline drops. Fully declined files bubble here.
         if (!hasFiles(e)) return;
         e.preventDefault();
         e.stopPropagation();
@@ -576,7 +638,7 @@ export function Compose({
           </label>
         </div>
         <RichTextInput
-          ref={editor}
+          editorRef={editor}
           aria-label="Message body"
           disabled={busy}
           placeholder="Write a message…"
@@ -587,18 +649,22 @@ export function Compose({
           }
           minHeight={60}
           resize={false}
-          value={markdown}
-          onValueChange={(value) =>
-            setDraft((prev) => ({ ...prev, markdown: value, body: value }))
-          }
+          format="html"
+          value={draft.html || ""}
+          sanitizeHtml={cleanHtml}
+          resolveImage={resolveImage}
+          uploadAttachment={inlineImage}
+          attachmentAccept="image/png,image/jpeg,image/gif,image/webp"
+          onDeclinedFiles={(files) => void changeFiles([...files])}
+          onValueChange={(html) => setDraft((prev) => ({ ...prev, html }))}
         />
-        {files.length > 0 && (
+        {attachments.length > 0 && (
           <div
             className="compose-attachments"
             role="list"
             aria-label="Attachments"
           >
-            {files.map((f) => (
+            {attachments.map((f) => (
               <ContextMenu.Root key={f.id} disabled={busy}>
                 <ContextMenu.Trigger role="listitem">
                   <AttachmentChip
@@ -641,8 +707,11 @@ export function Compose({
       </article>
       {preview && (
         <AttachmentPreview
-          files={files.map((file) => ({ ...file, href: draftHref(file.id) }))}
-          initialIndex={files.findIndex((file) => file.id === preview.id)}
+          files={attachments.map((file) => ({
+            ...file,
+            href: draftHref(file.id),
+          }))}
+          initialIndex={attachments.findIndex((file) => file.id === preview.id)}
           onClose={() => setPreview(undefined)}
         />
       )}

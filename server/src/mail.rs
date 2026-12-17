@@ -934,12 +934,19 @@ pub fn handle(
                     "originalFolder",
                     "originalGeneration",
                     "originalId",
+                    "originalHtml",
+                    "html",
+                    "originalText",
                     "markdown",
                     "body",
                     "References",
                     "In-Reply-To",
                 ] {
                     safe[key] = json!(field(&d, key));
+                }
+                if let Some(ids) = d["inlineIds"].as_array() {
+                    safe["inlineIds"] =
+                        json!(ids.iter().filter_map(Value::as_str).collect::<Vec<_>>());
                 }
                 safe["updatedAt"] = json!(time::OffsetDateTime::now_utc().unix_timestamp());
                 tx.execute(

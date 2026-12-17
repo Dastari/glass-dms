@@ -37,7 +37,7 @@ pub fn detail(raw: &[u8], id: &str) -> Result<Value> {
             let mime = p
                 .content_type()
                 .and_then(|ct| ct.subtype().map(|sub| format!("{}/{}", ct.ctype(), sub)));
-            json!({"index":i,"name":p.attachment_name().unwrap_or("Attachment"),"mime":mime,"size":p.contents().len()})
+            json!({"cid":p.content_id().filter(|_|image_type(p.contents()).is_some()),"index":i,"name":p.attachment_name().unwrap_or("Attachment"),"mime":mime,"size":p.contents().len()})
         })
         .collect::<Vec<_>>();
     let header = |key| {
@@ -87,6 +87,20 @@ pub fn download_bytes(name: &str, data: Vec<u8>) -> Response {
         data,
     )
         .into_response()
+}
+
+fn image_type(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        Some("image/webp")
+    } else {
+        None
+    }
 }
 
 pub fn compose(
@@ -160,26 +174,50 @@ pub fn compose(
         return Ok((wire.clone(), wire, recipients));
     }
     let mut stmt = db.prepare(
-        "SELECT filename,body FROM draft_files WHERE account=? AND draft=? ORDER BY rowid",
+        "SELECT id,filename,body FROM draft_files WHERE account=? AND draft=? ORDER BY rowid",
     )?;
-    let mut files = stmt
-        .query_map(params![owner, get("id")], |r| {
-            Ok(Upload {
-                name: r.get(0)?,
-                bytes: r.get(1)?,
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut files = Vec::new();
+    let mut inline = Vec::new();
+    let html = get("html");
+    for row in stmt.query_map(params![owner, get("id")], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            Upload {
+                name: r.get(1)?,
+                bytes: r.get(2)?,
+            },
+        ))
+    })? {
+        let (id, file) = row?;
+        let cid = format!("{id}@glass-mail");
+        if html.contains(&format!("src=\"cid:{cid}\"")) {
+            let mime = image_type(&file.bytes).context("Unsupported inline image")?;
+            inline.push(
+                Attachment::new_inline_with_name(cid, file.name)
+                    .body(file.bytes, ContentType::parse(mime)?),
+            );
+        } else if !get("inlineFiles").split(',').any(|v| v == id) {
+            // Removed images stay available for editor undo, never send them as attachments.
+            files.push(file);
+        }
+    }
     files.extend(uploads);
     let text = SinglePart::plain(get("body").to_owned());
-    let mut mixed = if get("html").is_empty() {
+    let mut mixed = if html.is_empty() {
         MultiPart::mixed().singlepart(text)
     } else {
-        MultiPart::mixed().multipart(
-            MultiPart::alternative()
-                .singlepart(text)
-                .singlepart(SinglePart::html(get("html").to_owned())),
-        )
+        let alternative = MultiPart::alternative().singlepart(text);
+        let body = SinglePart::html(html.to_owned());
+        let parts = if inline.is_empty() {
+            alternative.singlepart(body)
+        } else {
+            let mut related = MultiPart::related().singlepart(body);
+            for image in inline {
+                related = related.singlepart(image);
+            }
+            alternative.multipart(related)
+        };
+        MultiPart::mixed().multipart(parts)
     };
     for f in files {
         mixed = mixed.singlepart(
@@ -223,6 +261,34 @@ fn blind_copy_and_attachment_round_trip() -> Result<()> {
         &user.owner,
         &json!({"displayName":"Alice","replyTo":"support@example.test","signature":""}),
     )?;
+    db.execute(
+        "INSERT INTO draft_files VALUES('a','inline','picture','logo.png',X'89504E470D0A1A0A')",
+        [],
+    )?;
+    let (inline, _, _) = compose(
+        &user,
+        "a",
+        &db,
+        &db,
+        &json!({"id":"inline","To":"b@example.test","body":"Logo","html":"<img src=\"cid:picture@glass-mail\" alt=\"Logo\">"}),
+        vec![],
+        false,
+    )?;
+    let parsed = detail(&inline, "inline")?;
+    assert_eq!(parsed["attachments"][0]["cid"], "picture@glass-mail");
+    assert_eq!(parsed["attachments"][0]["mime"], "image/png");
+    assert!(field(&parsed, "body").contains("cid:picture@glass-mail"));
+    assert!(String::from_utf8_lossy(&inline).contains("multipart/related"));
+    let (removed, _, _) = compose(
+        &user,
+        "a",
+        &db,
+        &db,
+        &json!({"id":"inline","inlineFiles":"picture","To":"b@example.test","body":"Text","html":"<p>Text</p>"}),
+        vec![],
+        false,
+    )?;
+    assert_eq!(detail(&removed, "removed")?["attachments"], json!([]));
     let (wire, saved, recipients) = compose(
         &user,
         &user.owner,
