@@ -71,6 +71,7 @@ export interface Message extends Summary {
   attachments: {
     name: string;
     index: number;
+    cid?: string;
     size?: number;
     mime?: string | null;
   }[];
@@ -84,6 +85,9 @@ export interface Draft {
   fromProtocol?: string;
   insertedSignature?: string;
   markdown?: string;
+  originalHtml?: string;
+  html?: string;
+  inlineIds?: string[];
   id: string;
   To: string;
   Cc: string;
