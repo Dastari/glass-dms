@@ -58,3 +58,45 @@ Glass Mail presents Outbox as a virtual folder. It combines the composing mailbo
 Hosted and connected calendars support daily, weekly, monthly and yearly intervals, weekly day sets, ordinal monthly weekdays and the last day of the month. A single edit excludes the old occurrence with `EXDATE` and creates an independent event. Future edits end the original schedule before the selected date and create a new series. Hosted updates use a single transaction. Remote providers require separate writes. Glass Mail creates the replacement first and checks the original ETag before changing the series. If the provider cannot confirm both changes, refresh and inspect both events before retrying.
 
 Contacts support repeated `EMAIL`, `TEL` and `ADR` properties. Labels include home and work, plus mobile and fax for phone numbers. The editor preserves existing structured addresses that you leave unchanged. New or replaced postal addresses use the street field. Connected address books are accessed in place. Import a vCard into Glass Mail to include its addresses in local recipient suggestions.
+
+## Automatic setup for hosted mailboxes
+
+Open **Mailbox settings → Connection details → Download Apple Mail profile** in Safari, or open `https://autoconfig.example.org/email.mobileconfig` and enter your mailbox address. Review the profile in Settings on iPhone or iPad, or System Settings on Mac. The profile is unsigned. Download it only from your trusted HTTPS site and check the server names before installing it. It contains a single Mail account and no password, root certificate or device management enrolment. Use a device password with both IMAP and SMTP when prompted. [Apple's profile installation guide](https://support.apple.com/en-gb/102400) covers the download time limit and installation steps.
+
+If using manual setup, use the exact mail certificate hostname for both servers, the full address in both username fields and the same password in both password fields. Choose IMAP on 993 and authenticated SMTP on 465 with SSL, or 587 with STARTTLS. Decline any offer to connect without SSL. A DNS alias pointing to the right machine still needs its own certificate coverage. Some clients use proprietary discovery or require manual setup even with correct DNS. The XML service offers Internet mail, without Exchange ActiveSync or Microsoft 365.
+
+### Administrator checklist
+
+For example, with mailbox domain `example.org` and `MAIL_HOST=dms.example.org`, publish these records only for reachable services. Keep the mail hostname on direct A/AAAA records, with a complete trusted TLS chain. Publish AAAA only if IPv6 works. Review the suggested records in Domains.
+
+```dns
+_imaps._tcp.example.org.       IN SRV 0 1 993 dms.example.org.
+_submissions._tcp.example.org. IN SRV 0 1 465 dms.example.org.
+_submission._tcp.example.org.  IN SRV 0 1 587 dms.example.org.
+```
+
+POP3 advertising is off by default. Set `GLASS_ADVERTISE_POP3=1` on the native webmail service only if 995 is reachable with trusted TLS. Then publish `_pop3s._tcp` on port 995. This setting affects setup suggestions and leaves the listener bindings unchanged. See [RFC 6186](https://www.rfc-editor.org/rfc/rfc6186.html) and [RFC 8314](https://www.rfc-editor.org/rfc/rfc8314.html).
+
+Point `autoconfig.example.org` and `autodiscover.example.org` to the HTTPS reverse proxy. The suggested CNAME to the mail host works only when the same address serves HTTPS. Install valid certificates for **each web name** at that proxy. Keep the existing MX. Forward requests without login redirects, retaining the method, query, body and content type. Avoid logging query strings and bodies because clients may include addresses.
+
+* Thunderbird clients use GET `https://autoconfig.example.org/mail/config-v1.1.xml`. Also proxy `/.well-known/autoconfig/mail/config-v1.1.xml` on the bare domain when possible.
+* Outlook clients supporting POX use POST `https://autodiscover.example.org/autodiscover/autodiscover.xml`. Proxy this path on the bare domain too if available. An optional `_autodiscover._tcp` SRV record must target a canonical hostname that actually serves the POST endpoint with trusted HTTPS on 443.
+* Apple profiles use `/email.mobileconfig`. POST a form field named `email` or visit the URL in Safari. The legacy GET query parameter `email` also works.
+
+Glass DMS serves these paths on native TLS port 10443 and the webmail HTTP backend on 8080. Route only these paths if sharing the webmail backend. For dedicated discovery subdomains, merge the following Compose override into the native installation and forward HTTPS to the discovery-only backend. Use a private binding reachable only by your trusted TLS proxy. The example assumes the proxy runs on the same host. The root page on this listener offers the Apple setup form.
+
+```yaml
+services:
+  webmail:
+    environment:
+      GLASS_DISCOVERY_PROXY: "1"
+    ports:
+      - "127.0.0.1:8000:8081"
+```
+
+Verify from an outside network using an enabled domain. The discovery check uses a fictitious mailbox and validates the XML and Apple property list. Neither command logs in or sends a message.
+
+```sh
+python3 scripts/check_public_mail.py --domain example.org --host dms.example.org
+python3 scripts/check_discovery.py --domain example.org --host dms.example.org
+```

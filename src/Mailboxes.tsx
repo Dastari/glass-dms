@@ -743,10 +743,24 @@ export function ConnectionDetails({ session }: { session: Session }) {
           network address and a trusted certificate.
         </Notice>
       ) : (
-        <small>
-          Use the same mailbox password for incoming and outgoing mail. Enable
-          authentication on the outgoing server.
-        </small>
+        <>
+          <small>
+            Use the full address and password on both servers. Keep SSL enabled.
+            For a device password, select IMAP and SMTP in User settings → App
+            passwords.
+          </small>
+          {session.native && !session.remote && (
+            <form method="post" action="/email.mobileconfig">
+              <input type="hidden" name="email" value={session.email} />
+              <Button type="submit">Download Apple Mail profile</Button>
+              <small>
+                Open in Safari and review the downloaded profile in Settings. It
+                contains the server settings and your address. Enter your
+                password on the device.
+              </small>
+            </form>
+          )}
+        </>
       )}
       <FactList
         variant="rows"
@@ -768,10 +782,14 @@ export function ConnectionDetails({ session }: { session: Session }) {
             label: "SMTP · STARTTLS",
             value: session.sandbox ? "10587" : "587",
           },
-          {
-            label: "POP3 · TLS",
-            value: session.sandbox ? "10995" : "995",
-          },
+          ...(session.sandbox || !session.native || session.advertisePop3
+            ? [
+                {
+                  label: "POP3 · TLS",
+                  value: session.sandbox ? "10995" : "995",
+                },
+              ]
+            : []),
         ]}
       />
     </section>

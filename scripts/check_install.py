@@ -14,6 +14,7 @@ import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path
+from check_discovery import check as check_discovery
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALL = ROOT / "install.sh"
@@ -275,6 +276,7 @@ def check_install(parent, mode):
         assert len(web["ports"]) == (9 if mode == "native" else 1)
         if mode == "native":
             assert web["environment"]["GLASS_OUTBOUND"] == "0"
+            check_discovery("trial.test", "mail.trial.test", local=f"http://127.0.0.1:{port}")
             data = {
                 "email": "admin@trial.test",
                 "password": (target / "keys/password").read_text(),

@@ -360,6 +360,7 @@ async fn route(app: Arc<App>, ip: IpAddr, op: String, args: Map, req: Request) -
                 "mailboxes":links::mailboxes(&session.primary)?,
                 "admin":admin,
                 "native":engine::enabled(),
+                "advertisePop3":engine::discovery::pop3(),
                 "remote":user.remote.is_some(),
                 "domains":if engine::enabled(){engine::ownership::domains(&engine::store()?,&session.primary.email)?}else{vec![]},
                 "servers":engine::pull::allowed(),
@@ -657,6 +658,7 @@ async fn main() -> Result<()> {
     outbox::start()?;
     if engine::enabled() {
         engine::start()?;
+        engine::discovery::start_proxy_listener().await?;
         push::start();
     }
     let state = Arc::new(App {
@@ -676,6 +678,7 @@ async fn main() -> Result<()> {
         }
     });
     let app = Router::new()
+        .merge(engine::discovery::routes())
         .route("/api/{op}",any(handler))
         .route("/.well-known/caldav",any(dav::redirect))
         .route("/.well-known/carddav",any(dav::redirect))

@@ -33,6 +33,7 @@ export interface Session {
     };
   };
   native: boolean;
+  advertisePop3?: boolean;
   host: string;
   sandbox: boolean;
   domains: string[];

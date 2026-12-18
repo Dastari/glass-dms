@@ -3,6 +3,7 @@ services:
     environment:
       GLASS_SANDBOX: ${GLASS_SANDBOX:-0}
       GLASS_NATIVE: "1"
+      GLASS_ADVERTISE_POP3: ${GLASS_ADVERTISE_POP3:-0}
       GLASS_BOOTSTRAP_EMAIL: ${GLASS_BOOTSTRAP_EMAIL:?Set GLASS_BOOTSTRAP_EMAIL}
       GLASS_SYNC_KEY_FILE: /run/glass/sync.key
       GLASS_PASSWORD_FILE: /run/glass/password

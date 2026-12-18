@@ -1,5 +1,5 @@
 pub mod app_passwords;
-mod discovery;
+pub mod discovery;
 pub mod ownership;
 pub mod pull;
 mod sts;

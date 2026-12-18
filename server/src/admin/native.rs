@@ -198,7 +198,11 @@ fn records(domain: &str, key: &[u8], relay: bool) -> Result<(String, Vec<Value>)
         json!({"type":"TXT","name":format!("glass._domainkey.{domain}"),"content":format!("\"v=DKIM1; k=rsa; p=\" {chunks}")}),
         json!({"type":"TXT","name":format!("_dmarc.{domain}"),"content":"\"v=DMARC1; p=none\""}),
     ];
-    for (service, port) in [("imaps", 993), ("pop3s", 995), ("submissions", 465)] {
+    let mut services = vec![("imaps", 993), ("submissions", 465), ("submission", 587)];
+    if engine::discovery::pop3() {
+        services.push(("pop3s", 995));
+    }
+    for (service, port) in services {
         rows.push(json!({"type":"SRV","name":format!("_{service}._tcp.{domain}"),"data":{"priority":0,"weight":1,"port":port,"target":hostname}}));
     }
     for alias in ["autodiscover", "autoconfig"] {
