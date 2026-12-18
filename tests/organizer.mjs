@@ -219,11 +219,15 @@ try {
     assert.deepEqual(await surfaces(true), mailSurfaces, kind);
     if (kind === "event") {
       const search = page.getByLabel("Search Calendar", { exact: true });
-      const upcomingTitle = page.locator(".upcoming h3");
+      const tools = await page.locator(".book-nav .nav-tools").boundingBox();
       const field = await search.boundingBox();
-      assert.ok(
-        field.y + field.height <= (await upcomingTitle.boundingBox()).y,
-      );
+      const calendars = await page
+        .locator(".book-nav .calendar-list")
+        .boundingBox();
+      const upcomingTitle = await page.locator(".upcoming h3").boundingBox();
+      assert.ok(tools.y + tools.height <= field.y);
+      assert.ok(field.y + field.height <= calendars.y);
+      assert.ok(calendars.y + calendars.height <= upcomingTitle.y);
       await search.fill(name);
       await page
         .locator(".book-nav .book-results button")

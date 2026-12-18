@@ -533,8 +533,8 @@ export default function Organizer({
       />
       {calendar ? (
         <>
-          {calendarList}
           <ListSearch label="Search Calendar" value={search} change={find} />
+          {calendarList}
           {results || (
             <Upcoming
               key={source}
