@@ -54,14 +54,11 @@ pub(crate) fn mail_routes(primary: &str, email: &str, input: &Value) -> Result<R
     let action = field(input, "action");
     match action {
         "alias-add" => {
-            let granted: Vec<_> = domains
-                .iter()
-                .map(|d| json!({"name":d,"enable":true}))
-                .collect();
-            if address(&name, &granted).is_err() {
-                return Ok(error(400, "Enter a valid address on an authorised domain."));
+            if let Some(response) =
+                add_aliases(&tx, email, &domains, &name, input.get("allDomains"))?
+            {
+                return Ok(response);
             }
-            if tx.execute("INSERT OR IGNORE INTO aliases(address,email) SELECT ?1,?2 WHERE NOT EXISTS(SELECT 1 FROM login_users WHERE email=?1 UNION ALL SELECT 1 FROM accounts WHERE email=?1)",params![name,email])?!=1{return Ok(error(409,"This address is unavailable."));}
         }
         "alias-remove" => {
             if tx.execute(
@@ -99,4 +96,71 @@ pub(crate) fn mail_routes(primary: &str, email: &str, input: &Value) -> Result<R
     let forward = if managed { None } else { current()? };
     tx.commit()?;
     Ok(Json(json!({"domains":domains,"aliases":aliases,"targets":targets,"forward":forward,"managed":managed})).into_response())
+}
+
+// The caller commits only after every address was reserved successfully.
+fn add_aliases(
+    tx: &rusqlite::Transaction<'_>,
+    email: &str,
+    domains: &[String],
+    name: &str,
+    all: Option<&Value>,
+) -> Result<Option<Response>> {
+    let granted: Vec<_> = domains
+        .iter()
+        .map(|d| json!({"name":d,"enable":true}))
+        .collect();
+    let names = if let Some(requested) = all {
+        if domains.is_empty() || requested != &json!(domains) {
+            return Ok(Some(error(
+                409,
+                "Domain access changed. Reopen mailbox settings and try again.",
+            )));
+        }
+        domains.iter().map(|d| format!("{name}@{d}")).collect()
+    } else {
+        vec![name.to_owned()]
+    };
+    for alias in names {
+        if address(&alias, &granted).is_err() {
+            return Ok(Some(error(
+                400,
+                "Enter a valid address on an authorised domain.",
+            )));
+        }
+        if tx.execute("INSERT OR IGNORE INTO aliases(address,email) SELECT ?1,?2
+            WHERE NOT EXISTS(SELECT 1 FROM login_users WHERE email=?1 UNION ALL SELECT 1 FROM accounts WHERE email=?1)",params![alias,email])? != 1 {
+            return Ok(Some(error(409, &format!("{alias} is unavailable. No aliases were added."))));
+        }
+    }
+    Ok(None)
+}
+
+#[test]
+fn aliases_require_current_grants_and_roll_back_together() -> Result<()> {
+    let mut db = Connection::open_in_memory()?;
+    db.execute_batch(
+        "CREATE TABLE aliases(address TEXT PRIMARY KEY,email TEXT);
+        CREATE TABLE login_users(email TEXT); CREATE TABLE accounts(email TEXT);
+        INSERT INTO accounts VALUES ('taken@two.test');",
+    )?;
+    let domains = vec!["one.test".to_string(), "two.test".to_string()];
+    let all = json!(domains);
+    let owner = "me@one.test";
+    {
+        let tx = db.transaction()?;
+        assert!(add_aliases(&tx, owner, &domains, "no@other.test", None)?.is_some());
+        assert!(add_aliases(&tx, owner, &domains[..1], "orders", Some(&all))?.is_some());
+        assert!(add_aliases(&tx, owner, &domains, "taken", Some(&all))?.is_some());
+    }
+    let tx = db.transaction()?;
+    assert!(add_aliases(&tx, owner, &domains, "orders", Some(&all))?.is_none());
+    assert!(add_aliases(&tx, owner, &domains, "help@two.test", None)?.is_none());
+    tx.commit()?;
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM aliases WHERE email=?", [owner], |r| r
+            .get::<_, i64>(0))?,
+        3
+    );
+    Ok(())
 }

@@ -20,7 +20,18 @@ export interface Session {
   confirmReactions?: boolean;
   identity: string;
   primaryEmail: string;
-  settings: { displayName: string; replyTo: string; signature: string };
+  settings: {
+    displayName: string;
+    replyTo: string;
+    signature: string;
+    myCard?: {
+      fields: import("./organizerData").ContactField[];
+      company?: string;
+      notes?: string;
+      photo?: string;
+      sharePhoto?: boolean;
+    };
+  };
   native: boolean;
   host: string;
   sandbox: boolean;
@@ -38,6 +49,7 @@ export interface Session {
     oauth?: "google" | "microsoft" | null;
     disabled: boolean;
     canSend: boolean;
+    sendingAliases?: string[];
   }[];
   admin: boolean;
   email: string;
@@ -83,10 +95,12 @@ export interface Draft {
   updatedAt?: number;
   From?: string;
   fromProtocol?: string;
+  sendAs?: string;
   insertedSignature?: string;
   markdown?: string;
   originalHtml?: string;
   html?: string;
+  originalText?: string;
   inlineIds?: string[];
   id: string;
   To: string;

@@ -1,7 +1,7 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
-pub(super) fn verify(
+pub(crate) fn verify(
     db: &Connection,
     email: &str,
     pass: &str,
@@ -70,7 +70,7 @@ pub fn handle(db: &mut Connection, primary: &User, body: &Value) -> Result<Respo
     ensure!(action == "app-password-create");
     let email = field(body, "email");
     let label = field(body, "label").trim();
-    let scopes = ["IMAP", "POP3", "SMTP"]
+    let scopes = ["IMAP", "POP3", "SMTP", "CalDAV", "CardDAV"]
         .into_iter()
         .filter(|p| body[*p] == true)
         .collect::<Vec<_>>()

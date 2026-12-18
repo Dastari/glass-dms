@@ -1,3 +1,5 @@
+import { DavSettings } from "./DavSettings";
+import { CalendarDays } from "lucide-react";
 import { AppPasswords } from "./AppPasswords";
 import { NotificationSetting } from "./Notifications";
 import { Select } from "glass-ux/select";
@@ -151,7 +153,7 @@ function SendDelay({ session }: { session: Session }) {
   return (
     <SettingRow
       label="Undo Send"
-      description="Keep Glass Mail open while a message waits. Closing it during the delay leaves the message in Drafts."
+      description="Messages wait in Outbox before sending, even if you close Glass Mail. Signing out cancels waiting messages and keeps their drafts."
       status={save.status}
       error={save.error?.message}
       control={
@@ -450,6 +452,14 @@ export default function PersonalSettings({
                 content: <ConnectionDetails session={session} />,
               },
             ]),
+        {
+          value: "dav",
+          label: "Calendars and contacts",
+          icon: <CalendarDays />,
+          content: (
+            <DavSettings email={session.email} protocol={session.protocol} />
+          ),
+        },
         ...(session.native && !session.remote ? [transfer] : []),
       ];
   return (

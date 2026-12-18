@@ -45,6 +45,17 @@ try {
           "AbortError",
         );
       }
+      if (attempts === 4) {
+        current = {
+          options: { applicationServerKey: new ArrayBuffer(65) },
+          unsubscribe: async () => {
+            window.staleRemoved = true;
+            current = null;
+            return true;
+          },
+        };
+        throw new DOMException("Previous key", "InvalidStateError");
+      }
       current = {
         options: { applicationServerKey: options.applicationServerKey.buffer },
         toJSON: () => sub,
@@ -110,7 +121,9 @@ try {
   });
   console.log("Mobile short pull and release to refresh passed");
   await page.getByRole("button", { name: "Mailboxes", exact: true }).click();
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("button", { name: "User settings", exact: true })
+    .click();
   const switchFor = (name) => page.getByRole("switch", { name, exact: true });
   await switchFor("Browser notifications").click();
   const push = (action) =>
@@ -129,6 +142,8 @@ try {
     await switchFor("Browser notifications").getAttribute("aria-checked"),
     "true",
   );
+  await page.getByText("Registration details").click();
+  await page.getByText(/PushManager.subscribe.*AbortError/).waitFor();
   const [response] = await Promise.all([
     push("subscribe"),
     page
@@ -150,13 +165,36 @@ try {
     push("unsubscribe"),
     switchFor("Background notifications").click(),
   ]);
+  await Promise.all([
+    push("subscribe"),
+    switchFor("Background notifications").click(),
+  ]);
+  assert.equal(await page.evaluate(() => window.staleRemoved), true);
+  await Promise.all([
+    push("unsubscribe"),
+    switchFor("Background notifications").click(),
+  ]);
   console.log(
     "Push retry, existing subscription recovery and unsubscribe passed",
   );
+  const count = await page.evaluate(
+    async () =>
+      (
+        await (
+          await fetch("/api/badge", { headers: { "X-Glass-Mail": "1" } })
+        ).json()
+      ).unread,
+  );
+  assert.ok(Number.isInteger(count));
   const worker = context.serviceWorkers()[0];
   await page.close();
   const delivered = await worker.evaluate(async () => {
     let completion;
+    let badge;
+    Object.defineProperties(self.navigator, {
+      setAppBadge: { value: async (n) => (badge = n), configurable: true },
+      clearAppBadge: { value: async () => (badge = 0), configurable: true },
+    });
     const event = new PushEvent("push", {
       data: JSON.stringify({
         title: "Background test",
@@ -174,9 +212,9 @@ try {
     const displayed = await self.registration.getNotifications({ tag: "test" });
     const titles = displayed.map((n) => n.title);
     displayed.forEach((n) => n.close());
-    return titles;
+    return { titles, badge };
   });
-  assert.deepEqual(delivered, ["Background test"]);
+  assert.deepEqual(delivered, { titles: ["Background test"], badge: count });
   console.log(
     "Service worker displayed a simulated push after closing the tab",
   );

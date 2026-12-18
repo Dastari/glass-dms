@@ -4,7 +4,7 @@ use super::*;
 use imap_proto::{Response, ResponseCode, Status, UidSetMember};
 
 #[derive(Default, serde::Serialize)]
-pub(super) struct Receipt {
+pub(crate) struct Receipt {
     pub changed: Vec<String>,
     pub generation: String,
     pub assigned: Vec<String>,

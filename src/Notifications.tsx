@@ -105,17 +105,19 @@ async function subscribeDevice(
     // Some browsers retain a working subscription even when a new registration fails.
     const existing = await manager.getSubscription().catch(() => null);
     const stored = existing?.options?.applicationServerKey;
-    if (
-      existing &&
-      stored &&
-      (!existing.expirationTime || existing.expirationTime > Date.now())
-    ) {
+    const expired =
+      existing?.expirationTime != null && existing.expirationTime <= Date.now();
+    if (existing && stored && !expired) {
       const bytes = new Uint8Array(stored);
       if (
         bytes.length === applicationServerKey.length &&
         bytes.every((v, i) => v === applicationServerKey[i])
       )
         return existing;
+    }
+    // Only replace an expired subscription or one bound to a previous server key.
+    if (existing && (expired || stored) && (await existing.unsubscribe())) {
+      return manager.subscribe({ userVisibleOnly: true, applicationServerKey });
     }
     throw error;
   }
@@ -131,7 +133,7 @@ function pushProblem(error: unknown) {
       /Edg\//.test(navigator.userAgent) && /Windows/.test(navigator.userAgent);
     return (
       (edge
-        ? "Edge couldn’t register with Windows Push Notification Services. Restart Edge and try again. If it persists, try another network or browser."
+        ? "Edge couldn’t register this device for background alerts. Restart Edge, then retry. If that fails, try a phone hotspot to check whether the network is blocking push."
         : "Your browser couldn’t register with its push service. Restart the browser and try again, or try another network.") +
       " Alerts still work while Glass Mail is open."
     );
@@ -144,6 +146,7 @@ export function NotificationSetting({ session }: { session: Session }) {
     background = useBackground(session);
   const access = useSyncExternalStore(subscribe, permission);
   const [busy, setBusy] = useState(false);
+  const [diagnostic, setDiagnostic] = useState("");
   const [problem, setProblem] = useState("");
   const ready = useQuery({
     queryKey: ["push-key", session.primaryEmail],
@@ -165,6 +168,7 @@ export function NotificationSetting({ session }: { session: Session }) {
   });
   async function toggle(next: boolean, push = false) {
     setProblem("");
+    setDiagnostic("");
     setBusy(true);
     try {
       if (push && next && ready.data) {
@@ -174,6 +178,18 @@ export function NotificationSetting({ session }: { session: Session }) {
           sub = await subscribeDevice(registration, applicationServerKey);
         } catch (error) {
           setProblem(pushProblem(error));
+          setDiagnostic(
+            [
+              "PushManager.subscribe — " +
+                (error instanceof Error
+                  ? error.name + " · " + error.message
+                  : String(error)),
+              "Permission · " + permission(),
+              "Worker · " + (registration.active?.state ?? "inactive"),
+              "Network · " + (navigator.onLine ? "online" : "offline"),
+              navigator.userAgent,
+            ].join("\n"),
+          );
           return;
         }
         try {
@@ -250,6 +266,14 @@ export function NotificationSetting({ session }: { session: Session }) {
           <div role="alert">
             {problem || "Couldn’t prepare background notifications."}
           </div>
+          {diagnostic && (
+            <details>
+              <summary>Registration details</summary>
+              <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                {diagnostic}
+              </div>
+            </details>
+          )}
           <Button
             size="sm"
             disabled={busy || ready.isFetching}

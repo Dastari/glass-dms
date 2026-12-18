@@ -54,3 +54,31 @@ CREATE TABLE IF NOT EXISTS send_preferences(
   email TEXT PRIMARY KEY, delay INTEGER NOT NULL CHECK(delay IN (0,5,10,20,30)));
 
 CREATE TABLE IF NOT EXISTS swipe_preferences(email TEXT PRIMARY KEY, actions TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS folder_mapping(account TEXT PRIMARY KEY, mapping TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS organizer(account TEXT, kind TEXT, id TEXT, data TEXT NOT NULL, PRIMARY KEY(account,kind,id));
+CREATE TABLE IF NOT EXISTS inbox_badge(account TEXT PRIMARY KEY, unread INTEGER NOT NULL);
+
+CREATE TABLE IF NOT EXISTS dav_sources(
+ id TEXT PRIMARY KEY, owner TEXT NOT NULL, email TEXT NOT NULL COLLATE NOCASE,
+ protocol TEXT NOT NULL, kind TEXT NOT NULL, label TEXT NOT NULL,
+ url TEXT NOT NULL, secret BLOB NOT NULL, UNIQUE(owner,email,protocol,kind,url));
+CREATE TRIGGER IF NOT EXISTS unlink_dav AFTER DELETE ON linked_mailboxes BEGIN
+ DELETE FROM dav_sources WHERE owner=old.owner AND email=old.email AND protocol=old.protocol;
+END;
+
+-- Per-account DAV journal. Retain resource names, never old vCards or event bodies.
+CREATE TABLE IF NOT EXISTS dav_changes(
+ seq INTEGER PRIMARY KEY, account TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL,
+ path TEXT, token TEXT UNIQUE NOT NULL DEFAULT(lower(hex(randomblob(16)))));
+CREATE INDEX IF NOT EXISTS dav_history ON dav_changes(account,kind,seq);
+CREATE TRIGGER IF NOT EXISTS dav_saved AFTER INSERT ON organizer BEGIN
+ INSERT INTO dav_changes(account,kind,id,path) VALUES(new.account,new.kind,new.id,json_extract(new.data,'$.davPath'));
+END;
+CREATE TRIGGER IF NOT EXISTS dav_removed AFTER DELETE ON organizer BEGIN
+ INSERT INTO dav_changes(account,kind,id,path) VALUES(old.account,old.kind,old.id,json_extract(old.data,'$.davPath'));
+END;
+CREATE TRIGGER IF NOT EXISTS dav_expire AFTER INSERT ON dav_changes BEGIN
+ DELETE FROM dav_changes WHERE account=new.account AND kind=new.kind
+   AND seq<=(SELECT seq FROM dav_changes WHERE account=new.account AND kind=new.kind
+             ORDER BY seq DESC LIMIT 1 OFFSET 10000);
+END;

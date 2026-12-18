@@ -6,6 +6,24 @@ pub fn allowed(db: &Connection, mailbox: &str) -> Result<bool> {
         .exists([canonical(mailbox)])?)
 }
 
+// Forwarding destinations do not inherit an alias's sending rights.
+pub fn sending_aliases(db: &Connection, mailbox: &str) -> Result<Vec<String>> {
+    Ok(db.prepare_cached("SELECT a.address FROM aliases a
+        JOIN enabled_mailboxes m ON m.email=a.email
+        JOIN domain_grants g ON g.owner=m.owner AND g.domain=substr(a.address,instr(a.address,'@')+1)
+        JOIN domains d ON d.name=g.domain AND d.enabled=1
+        WHERE a.email=? ORDER BY a.address")?
+        .query_map([mailbox],|row|row.get(0))?.collect::<rusqlite::Result<_>>()?)
+}
+pub fn can_send_as(db: &Connection, mailbox: &str, sender: &str) -> Result<bool> {
+    if mailbox.eq_ignore_ascii_case(sender) {
+        return allowed(db, mailbox);
+    }
+    Ok(sending_aliases(db, mailbox)?
+        .iter()
+        .any(|a| a.eq_ignore_ascii_case(sender)))
+}
+
 pub fn domains(db: &Connection, owner: &str) -> Result<Vec<String>> {
     Ok(db.prepare("SELECT domain FROM domain_grants JOIN domains ON name=domain WHERE owner=? AND enabled=1 ORDER BY domain")?
         .query_map([owner], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)

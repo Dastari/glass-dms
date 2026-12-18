@@ -4,8 +4,10 @@ mod auth;
 mod behaviour;
 mod brand;
 mod config;
+mod dav;
 mod decisions;
 mod engine;
+mod face;
 mod graph;
 mod links;
 mod mail;
@@ -13,6 +15,8 @@ mod mailbox_name;
 mod mailbox_settings;
 mod mime;
 mod oauth;
+mod organizer;
+mod outbox;
 mod preferences;
 mod protocol;
 mod push;
@@ -41,7 +45,7 @@ use std::{
 };
 use uuid::Uuid;
 type Map = HashMap<String, String>;
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct User {
     remote: Option<Remote>,
     email: String,
@@ -49,6 +53,7 @@ struct User {
     protocol: String,
     identity: String,
     owner: String,
+    #[serde(skip, default = "Instant::now")]
     expires: Instant,
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -480,6 +485,27 @@ async fn route(app: Arc<App>, ip: IpAddr, op: String, args: Map, req: Request) -
         })
         .await?;
     }
+    if op == "badge" && method == Method::GET {
+        return tokio::task::spawn_blocking(move || push::badge(&session.primary)).await?;
+    }
+    if matches!(
+        op.as_str(),
+        "folder-mapping" | "organizer" | "outbox" | "dav"
+    ) && method == Method::POST
+    {
+        if h("x-glass-identity") != Some(&user.identity) {
+            return Ok(error(403, "Missing mailbox identity."));
+        }
+        return tokio::task::spawn_blocking(move || match op.as_str() {
+            "folder-mapping" => {
+                mail::folders::configure(links::settings_target(&session, &body)?.as_ref(), &body)
+            }
+            "dav" => dav::remote::handle(&session, &body),
+            "organizer" => organizer::handle(&session.primary, &body),
+            _ => outbox::handle(&session, &body, &cookie),
+        })
+        .await?;
+    }
     if op == "sources" && engine::enabled() {
         if method != Method::POST || h("x-glass-identity") != Some(&user.identity) {
             return Ok(error(403, "Missing mailbox identity."));
@@ -550,6 +576,24 @@ async fn route(app: Arc<App>, ip: IpAddr, op: String, args: Map, req: Request) -
         if op == "recipients" && method == Method::GET {
             return mail::recipients::suggestions(&session, &body);
         }
+        if method != Method::GET
+            && matches!(
+                op.as_str(),
+                "send" | "save-to-mailbox" | "drafts" | "draft-files"
+            )
+        {
+            let draft = if op == "draft-files" {
+                args.get("draft").map(String::as_str).unwrap_or("")
+            } else {
+                field(&body, "id")
+            };
+            if outbox::pending(&user.owner, draft)? {
+                return Ok(error(
+                    409,
+                    "Unsend this message from Outbox before changing it.",
+                ));
+            }
+        }
         if matches!(op.as_str(), "send" | "save-to-mailbox") && method == Method::POST {
             let Ok(sender) = links::sender(&session, &body) else {
                 return Ok(error(403, "Reconnect the selected sender mailbox."));
@@ -610,6 +654,7 @@ async fn main() -> Result<()> {
         return storage::check(false);
     }
     auth::initialize(&db()?)?;
+    outbox::start()?;
     if engine::enabled() {
         engine::start()?;
         push::start();
@@ -632,6 +677,11 @@ async fn main() -> Result<()> {
     });
     let app = Router::new()
         .route("/api/{op}",any(handler))
+        .route("/.well-known/caldav",any(dav::redirect))
+        .route("/.well-known/carddav",any(dav::redirect))
+        .route("/dav",any(dav::redirect))
+        .route("/dav/",any(dav::serve))
+        .route("/dav/{*rest}",any(dav::serve))
         .route("/healthz",get(||async{"ok"}))
         .route_service("/admin",tower_http::services::ServeFile::new("dist/index.html"))
         .fallback_service(tower_http::services::ServeDir::new("dist"))

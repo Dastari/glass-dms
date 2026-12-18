@@ -30,6 +30,8 @@ const services = {
   IMAP: "Sync mail and folders",
   POP3: "Download inbox mail",
   SMTP: "Send mail",
+  CalDAV: "Sync your Glass Mail calendar",
+  CardDAV: "Sync your Glass Mail contacts",
 };
 function CreateDevice({
   mailboxes,
@@ -43,7 +45,13 @@ function CreateDevice({
   const [email, setEmail] = useState(mailboxes[0]);
   const [label, setLabel] = useState("");
   const [password, setPassword] = useState("");
-  const [scope, setScope] = useState({ IMAP: true, POP3: false, SMTP: false });
+  const [scope, setScope] = useState({
+    IMAP: true,
+    POP3: false,
+    SMTP: false,
+    CalDAV: false,
+    CardDAV: false,
+  });
   const [secret, setSecret] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -83,12 +91,21 @@ function CreateDevice({
             {secret ? (
               <>
                 <Notice>
-                  Use {email} as the username in your mail app. This password is
-                  shown only once.
+                  Use {email} as the username. This password is shown only once.
                 </Notice>
                 <code style={{ overflowWrap: "anywhere", userSelect: "all" }}>
                   {secret}
                 </code>
+                {(scope.CalDAV || scope.CardDAV) && (
+                  <>
+                    <strong>DAV server</strong>
+                    <CopyButton
+                      value={location.origin + "/dav/"}
+                      label={location.origin + "/dav/"}
+                      showLabel
+                    />
+                  </>
+                )}
                 <CopyButton value={secret} showLabel label="Copy password" />
               </>
             ) : (
@@ -175,7 +192,7 @@ export function AppPasswords({ owner }: { owner: string }) {
     <>
       <SettingRow
         label="App passwords"
-        description="Give each mail app its own password. Changing your account password revokes all device passwords."
+        description="Give each mail, calendar or contacts app its own password. Changing your account password revokes all device passwords."
         control={
           <Button
             disabled={!data?.mailboxes.length}

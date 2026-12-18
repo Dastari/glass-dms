@@ -64,6 +64,10 @@ await page.route("**/*", async (route) => {
           "From: sender@example.test",
         ].join("\r\n"),
       );
+    case "/api/badge":
+      return json({ unread: 0 });
+    case "/api/outbox":
+      return json([]);
     case "/api/session":
       return json(session);
     case "/api/preferences":
@@ -226,13 +230,15 @@ const process = async (trigger, count = 1) => {
 try {
   await page.goto("https://mail.example.test/");
   const footer = page.locator(".mail-nav footer");
-  assert.equal((await footer.innerText()).trim(), "Settings");
-  await footer.getByRole("button", { name: "Settings", exact: true }).click();
+  assert.equal((await footer.innerText()).trim(), "Cleanup");
+  await page
+    .getByRole("button", { name: "User settings", exact: true })
+    .click();
   await page.getByText("Primary account", { exact: true }).waitFor();
-  const delay = page.getByRole("combobox", { name:"Undo Send",exact:true });
+  const delay = page.getByRole("combobox", { name: "Undo Send", exact: true });
   await delay.click();
   await page.getByRole("option", { name: "Off", exact: true }).click();
-  await delay.filter({hasText:"Off"}).waitFor();
+  await delay.filter({ hasText: "Off" }).waitFor();
   assert.equal(session.sendDelay, 0);
   const pref = page.getByRole("switch", {
     name: "Confirm before sending reactions",
@@ -364,10 +370,12 @@ try {
   await page.locator(".sender-line .vip-address").hover();
   const star = button("Add to VIP · vip@example.test");
   await star.hover();
-  assert.equal(await star.getAttribute("title"),null);
-  await page.getByRole("tooltip").filter({hasText:"Add to VIP"}).waitFor();
+  assert.equal(await star.getAttribute("title"), null);
+  await page.getByRole("tooltip").filter({ hasText: "Add to VIP" }).waitFor();
   const glyph = await star.locator("svg").boundingBox();
-  assert.ok(glyph.width <= 15 && glyph.width < (await star.boundingBox()).width);
+  assert.ok(
+    glyph.width <= 15 && glyph.width < (await star.boundingBox()).width,
+  );
   await star.click();
   await button("Remove from VIP · vip@example.test").waitFor();
   await button("VIP").getByText("1", { exact: true }).waitFor();

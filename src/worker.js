@@ -76,11 +76,31 @@ self.addEventListener("notificationclick", (event) => {
 self.addEventListener("push", (event) => {
   const mail = event.data?.json() ?? {};
   event.waitUntil(
-    self.registration.showNotification(mail.title || "Glass Mail", {
-      body: [mail.body, mail.mailbox].filter(Boolean).join("\n"),
-      icon: "/mail-192.png",
-      tag: mail.tag,
-      data: { inbox: mail.inbox },
-    }),
+    Promise.all([
+      refreshBadge(),
+      self.registration.showNotification(mail.title || "Glass Mail", {
+        body: [mail.body, mail.mailbox].filter(Boolean).join("\n"),
+        icon: "/mail-192.png",
+        tag: mail.tag,
+        data: { inbox: mail.inbox },
+      }),
+    ]),
   );
 });
+
+async function refreshBadge() {
+  if (!navigator.setAppBadge) return;
+  try {
+    const r = await fetch("/api/badge", {
+      cache: "no-store",
+      headers: { "X-Glass-Mail": "1" },
+    });
+    if (r.status === 401) return await navigator.clearAppBadge();
+    if (!r.ok) return;
+    const { unread } = await r.json();
+    if (unread) await navigator.setAppBadge(unread);
+    else await navigator.clearAppBadge();
+  } catch {
+    /* Leave the last known count intact while offline. */
+  }
+}

@@ -179,6 +179,12 @@ pub fn mailboxes(primary: &User) -> Result<Vec<Value>> {
             Some(store) if r.is_none() => !engine::ownership::allowed(store, email)?,
             _ => false,
         };
+        if let Some(db) = &store
+            && r.is_none()
+            && !disabled
+        {
+            m["sendingAliases"] = json!(engine::ownership::sending_aliases(db, email)?);
+        }
         m["disabled"] = json!(disabled);
         m["canSend"] = json!(!disabled && r.as_ref().is_none_or(oauth::can_send));
         m["oauth"] = json!(

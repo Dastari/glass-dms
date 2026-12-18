@@ -21,7 +21,7 @@ Bookmark a section such as `/admin#domains`, `/admin#delivery` or `/admin#activi
 
 ## Reset a password
 
-Open **Users and mailboxes** or **Sign-in access**. Right-click the account or open its three-dot menu and select **Reset password**. Check the address, enter your own administrator password, then type the new password twice. Use at least 12 characters. This also works for another administrator without revoking their role. The protected badge still prevents disabling or deleting an administrator.
+Open **Hosted mailboxes** or **Users and access**. Right-click the account or open its three-dot menu and select **Reset password**. Check the address, enter your own administrator password, then type the new password twice. Use at least 12 characters. This also works for another administrator without revoking their role. The protected badge still prevents disabling or deleting an administrator.
 
 The reset signs the target out of Glass Mail and preserves their messages, permissions and administrator role. Update saved credentials in their mail clients. Linked accounts may need to be reconnected because an administrator cannot rewrap credentials using the previous password. A Glass Mail reset leaves external provider passwords unchanged.
 
@@ -31,13 +31,13 @@ To change your own password, open **Settings → Password**. This verifies your 
 
 | Need | Where to configure it | Result |
 | --- | --- | --- |
-| Independent user with a local inbox | Users and mailboxes → New user | A hosted address, credentials and storage |
-| User whose sign-in email is hosted elsewhere | Sign-in access | A login with explicit domain grants. The user can link the existing external mailbox separately |
-| Extra address for an existing inbox | Users and mailboxes → Edit → Aliases, or Aliases on your own administrator row | Incoming mail goes to the target mailbox. No independent login or storage is created |
+| Independent user with a local inbox | Hosted mailboxes → New mailbox | A hosted address, credentials and storage |
+| User whose sign-in email is hosted elsewhere | Users and access | A login with explicit domain grants. The user can link the existing external mailbox separately |
+| Extra address for an existing inbox | Hosted mailboxes → Edit → Aliases, or Aliases on your own administrator row | Incoming mail goes to the target mailbox. No independent login or storage is created |
 | Existing mailbox that must keep its login but send new mail to a different local mailbox | Edit → Local redirect | Future SMTP deliveries, including aliases, go to the target only. Existing mail remains accessible at the source |
 | Remote collection | Personal Settings → linked mailboxes or scheduled retrieval | Connect using a separate provider credential or supported OAuth provider |
 
-An alias must be unused and on an enabled domain granted to the recipient's owner. Aliases are for receiving. They do not grant permission to submit as a different sender. A redirect requires active source and destination mailboxes. Chains and loops are rejected. A disabled target blocks delivery. Choose **This mailbox** to cancel a redirect. Recheck redirects before deleting accounts. Administrator accounts have additional protections.
+An alias must be unused and on an enabled domain granted to the recipient's owner. Active aliases are available in the mailbox’s From menu. Authenticate as the mailbox and use the alias for both SMTP MAIL FROM and the message From header. Forwarding does not transfer this permission. A redirect requires active source and destination mailboxes. Chains and loops are rejected. A disabled target blocks delivery. Choose **This mailbox** to cancel a redirect. Recheck redirects before deleting accounts. Administrator accounts have additional protections.
 
 ## DNS and Cloudflare
 

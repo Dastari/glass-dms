@@ -73,7 +73,10 @@ const summary = {
       zone: "second mail",
     },
   ],
-  accounts: [child],
+  accounts: [
+    child,
+    { ...child, address: "info@second.test", id: "info@second.test" },
+  ],
   users: [user],
   credentials: { CLOUDFLARE_API_TOKEN: true },
   providers: [],
@@ -88,7 +91,7 @@ const operations = [];
 let unavailable = false;
 let inbox = [];
 const routes = {
-  domains: ["example.test"],
+  domains: ["example.test", "second.test"],
   aliases: [],
   targets: ["other@example.test"],
   forward: null,
@@ -169,6 +172,10 @@ await page.route("**/*", async (route) => {
       return json({ vip: 0, flagged: 0 });
     case "/api/vip":
       return json([]);
+    case "/api/badge":
+      return json({ unread: 0 });
+    case "/api/outbox":
+      return json([]);
     case "/api/session":
       return json(session);
     case "/api/push":
@@ -223,7 +230,14 @@ await page.route("**/*", async (route) => {
         op.action === "alias-add" ||
         op.action === "forward"
       ) {
-        if (op.action === "alias-add") routes.aliases.push(op.address);
+        if (op.action === "alias-add") {
+          if (op.allDomains) {
+            assert.deepEqual(op.allDomains, routes.domains);
+            routes.aliases.push(
+              ...op.allDomains.map((d) => op.address + "@" + d),
+            );
+          } else routes.aliases.push(op.address);
+        }
         if (op.action === "forward") routes.forward = op.address || null;
         return json(routes);
       }
@@ -431,7 +445,7 @@ try {
   unavailable = false;
   await outage.getByText("Retry", { exact: true }).click();
   await outage.waitFor({ state: "detached" });
-  await button("Settings").click();
+  await button("User settings").click();
   const alerts = page.getByRole("switch", { name: "Browser notifications" });
   await alerts.click();
   await page.keyboard.press("Escape");
@@ -471,7 +485,7 @@ try {
     ["Message 1"],
   );
   await button("Refresh").click();
-  await button("Settings").click();
+  await button("User settings").click();
   await alerts.click();
   assert.equal(await page.evaluate(() => window.alerts.length), 1);
   inbox = [];
@@ -773,9 +787,20 @@ try {
   await button("Account menu").click();
   await item("Mailbox settings").click();
   await tab("Aliases and forwarding").click();
-  await page.getByPlaceholder("name@example.test").fill("orders@example.test");
+  const aliasName = page.getByPlaceholder("orders", { exact: true });
+  await aliasName.fill("orders@second.test");
   await button("Add alias").click();
-  await page.getByText("orders@example.test", { exact: true }).waitFor();
+  const aliasRows = page.locator(".fa-setting-row");
+  await aliasRows.getByText("orders@second.test", { exact: true }).waitFor();
+  await aliasName.fill("support");
+  await page.getByText("@example.test", { exact: true }).click();
+  await page.getByRole("option", { name: "All authorised domains" }).click();
+  await button("Add 2 aliases").click();
+  await aliasRows.getByText("support@second.test", { exact: true }).waitFor();
+  await aliasRows.getByText("support@example.test", { exact: true }).waitFor();
+  await aliasName.fill("orders");
+  await button("Add alias").click();
+  await aliasRows.getByText("orders@example.test", { exact: true }).waitFor();
   await page
     .getByText("This mailbox (forwarding off)", { exact: true })
     .click();
@@ -841,7 +866,8 @@ try {
     mailboxProtocol: "imap",
   });
   await button("Done").click();
-  await button("Administration").click();
+  await button("Account menu").click();
+  await page.getByRole("menuitem", { name: "Server administration" }).click();
   await page.waitForURL("**/admin");
   await page.getByText("Welcome to Glass DMS").waitFor();
   await button("Next").click();
@@ -856,7 +882,25 @@ try {
   await button("Next").click();
   await button("Next").click();
   await button("Finish setup").click();
-  await button("New user").waitFor();
+  await button("New mailbox").waitFor();
+  const groups = page.locator(".fa-dt-group-row");
+  await groups.nth(1).waitFor();
+  assert.deepEqual(
+    await groups.evaluateAll((rows) => rows.map((row) => row.dataset.groupId)),
+    ["hosted.test", "second.test"],
+  );
+  await groups.first().getByRole("button").click();
+  await page.getByText(box, { exact: true }).waitFor({ state: "hidden" });
+  await page.getByText("info@second.test", { exact: true }).waitFor();
+  await groups.first().getByRole("button").click();
+  const searchBoxes = page.getByLabel("Search mailboxes");
+  await searchBoxes.fill("info@second.test");
+  await groups.nth(1).waitFor({ state: "detached" });
+  assert.equal(
+    await groups.first().getAttribute("data-group-id"),
+    "second.test",
+  );
+  await searchBoxes.clear();
   assert.equal(summary.setupComplete, true);
   assert.deepEqual(operations.pop(), { action: "setup-complete" });
   await tab("Activity").click();
@@ -967,7 +1011,7 @@ try {
       OAUTH_REDIRECT_URI: base + "api/oauth-callback",
     },
   });
-  await tab("Sign-in access").click();
+  await tab("Users and access").click();
   await page
     .getByText(person, { exact: true })
     .first()
@@ -1008,7 +1052,7 @@ try {
   await dialog.getByRole("button", { name: "Enable" }).click();
   await dialog.waitFor({ state: "detached" });
   assert.deepEqual(operations.pop(), { action: "account-enable", id: person });
-  await tab("Users and mailboxes").click();
+  await tab("Hosted mailboxes").click();
   await page.getByText(box, { exact: true }).first().click({ button: "right" });
   await item("Delete").click();
   const typed = dialog.getByLabel("Confirm email address", { exact: true });

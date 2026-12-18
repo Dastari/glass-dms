@@ -1,3 +1,6 @@
+import { OutboxMessage, OutboxRows, queueKey } from "./Outbox";
+import { CalendarDays, ContactRound, SendHorizontal } from "lucide-react";
+import { useBadge } from "./useBadge";
 import { SwipeRow, usePhone, usePhoneViewport, useSwipe } from "./MobileMail";
 import { ChevronLeft, ChevronUp } from "lucide-react";
 import { PullRefresh } from "./PullRefresh";
@@ -17,6 +20,7 @@ import { useMailHistory, type Receipt } from "./useMailHistory";
 import { Undo2 } from "lucide-react";
 import { useProcess, Tags, MailboxMenu, urgent, type Scope } from "./Process";
 import { Sparkles, BrushCleaning } from "lucide-react";
+
 import { IconGitBranch } from "glass-ux/icons";
 import { Tooltip } from "glass-ux/tooltip";
 import { MailFlow } from "./MailFlow";
@@ -536,6 +540,8 @@ const roleOrder = [
   "special",
   "folder",
 ];
+const Organizer = lazy(() => import("./Organizer"));
+const OUTBOX = "\u0000outbox";
 const LOCAL = "\u0000drafts";
 function IconButton({
   name,
@@ -642,6 +648,7 @@ export function Workspace({
   };
   const back = () => {
     setSelected(null);
+    setQueueSelection("");
     requestAnimationFrame(() => {
       opener.current?.focus({ preventScroll: true });
       opener.current?.scrollIntoView({ block: "nearest" });
@@ -693,6 +700,7 @@ export function Workspace({
     refetchInterval: 30000,
     refetchOnWindowFocus: true,
   });
+  useBadge(session.identity, folders.dataUpdatedAt);
   const { data: smartCounts } = useQuery({
     queryKey: ["folders", "smart-counts"],
     queryFn: () => api<{ flagged: number; vip: number }>("smart?view=counts"),
@@ -702,6 +710,8 @@ export function Workspace({
   const [sorts, setSorts] = useState<Map<string, string>>(() => new Map());
   const sort = sorts.get(folder) ?? "newest";
   const draftFolder = folders.data?.find((f) => f.role === "drafts");
+  const phone = usePhone();
+  const isOutbox = folder === OUTBOX;
   const isDrafts = folder === LOCAL || draftFolder?.name === folder;
   const windowList = useMailWindow(
     folder,
@@ -709,7 +719,7 @@ export function Workspace({
     view,
     sort,
     smart,
-    folder !== LOCAL,
+    folder !== LOCAL && !isOutbox,
     isDrafts ? page : null,
   );
   const { list } = windowList;
@@ -730,12 +740,34 @@ export function Workspace({
   useEffect(() => {
     if (folder === LOCAL && draftFolder) setFolder(draftFolder.name);
   }, [folder, draftFolder]);
-  const delayed = useUndoSend(session.sendDelay ?? 10, (saved) => {
-    if (!draft && !navigating.current) setDraft(saved);
-    else toast.info("Sending cancelled. Your message is in Drafts.");
-  });
+  const [tool, setTool] = useState<"contact" | "event">();
+  const [queueSelection, setQueueSelection] = useState("");
+  const delayed = useUndoSend(
+    session.identity,
+    isOutbox,
+    session.sendDelay ?? 10,
+    (saved) => {
+      if (!draft && !navigating.current) setDraft(saved);
+      else toast.info("Sending cancelled. Your message is in Drafts.");
+    },
+  );
+  const outgoingRows = isOutbox
+    ? delayed.rows.filter(
+        (r) =>
+          !q ||
+          [r.subject, r.to, ...(r.recipients ?? []).map((v) => v.address)]
+            .join(" ")
+            .toLowerCase()
+            .includes(q.trim().toLowerCase()),
+      )
+    : [];
+  const queued = outgoingRows.find((r) => queueKey(r) === queueSelection);
+  useEffect(() => {
+    if (!queued) setQueueSelection("");
+    else if (phone) reader.current?.focus();
+  }, [queued && queueSelection, phone]);
   usePrepareUpdate(async () => {
-    if (delayed.hidden.size || busy || navigating.current) {
+    if (busy || navigating.current) {
       toast.info("Finish the current mail action before updating.");
       return false;
     }
@@ -745,7 +777,7 @@ export function Workspace({
     (d) => !delayed.hidden.has(d.id),
   );
   const replaced = new Set(
-    localDrafts
+    (drafts.data ?? [])
       .filter(
         (d) =>
           d.originalFolder === folder && d.originalGeneration === generation,
@@ -758,7 +790,7 @@ export function Workspace({
   const matches = isDrafts
     ? localDrafts
         .filter((d) =>
-          [d.To, d.Cc, d.Bcc, d.Subject, d.body].some((v) =>
+          [d.To, d.Cc, d.Bcc, d.Subject, d.body, d.originalText].some((v) =>
             v?.toLowerCase().includes(q.trim().toLowerCase()),
           ),
         )
@@ -885,6 +917,7 @@ export function Workspace({
   }, [selected, generation, selectedGeneration]);
   function switchFolder(name: string, filter = "all") {
     clearSelection();
+    setQueueSelection("");
     setFolder(name);
     setView(filter);
     setQ("");
@@ -1027,6 +1060,7 @@ export function Workspace({
       (a.match(/<([^>]+)>/)?.[1] || a.trim()).toLowerCase();
     const seen = new Set([
       session.email.toLowerCase(),
+      ...(activeBox?.sendingAliases ?? []),
       ...d.To.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(address),
     ]);
     if (mode === "all")
@@ -1074,6 +1108,15 @@ export function Workspace({
       d.originalFolder = target.folder;
       d.originalGeneration = target.generation;
       d.originalId = target.id;
+      const savedFrom = address(current.sender);
+      // A removed alias must prompt for a new identity instead of exposing
+      // the primary address when an old IMAP draft is reopened.
+      if (
+        activeBox?.sendingAliases &&
+        savedFrom &&
+        savedFrom !== session.email.toLowerCase()
+      )
+        d.sendAs = savedFrom;
       d.To = current.to;
       d.Cc = current.cc;
       d.Bcc = current.bcc;
@@ -1141,11 +1184,13 @@ export function Workspace({
       setNav(false);
       setSettings("mailboxes");
     });
-  const title = isDrafts
-    ? "Drafts"
-    : folder.toUpperCase() === "INBOX"
-      ? "Inbox"
-      : displayName(folder);
+  const title = isOutbox
+    ? "Outbox"
+    : isDrafts
+      ? "Drafts"
+      : folder.toUpperCase() === "INBOX"
+        ? "Inbox"
+        : displayName(folder);
   const role = names.find((f) => f.name === folder)?.role;
   const isTrash = role === "trash";
   const outgoing = role === "sent" || role === "drafts";
@@ -1191,7 +1236,7 @@ export function Workspace({
     });
     return () => toast.dismiss(id);
   }, [error, failedResource, qc]);
-  const phone = usePhone();
+
   usePhoneViewport(phone);
   const desktopMode =
     useSyncExternalStore(watchSize, () => wide.matches) && !phone;
@@ -1244,7 +1289,7 @@ export function Workspace({
             : "New message"
         : choosing
           ? ids.length + " selected"
-          : selected?.subject,
+          : queued?.subject || selected?.subject,
       q.trim() && "Search",
       heading,
       session.email,
@@ -1743,6 +1788,8 @@ export function Workspace({
         if (
           !(await confirm({
             title: "Send reaction?",
+            tone: "default",
+            icon: <Send />,
             description: (
               <div className="reaction-confirm">
                 <span className="mail-emoji">{emoji}</span>
@@ -2176,13 +2223,13 @@ export function Workspace({
         if (choosing) {
           e.preventDefault();
           clearSelection();
-        } else if (selected) {
+        } else if (selected || queued) {
           e.preventDefault();
           back();
         }
         return;
       }
-      if (mod && key === "a" && !isDrafts && el.closest(".list")) {
+      if (mod && key === "a" && !isOutbox && !isDrafts && el.closest(".list")) {
         e.preventDefault();
         setSelectMode(true);
         setSelection(selectBatch());
@@ -2195,7 +2242,7 @@ export function Workspace({
         openNav()?.focus();
         return;
       }
-      if (row && key === "arrowright" && selected && !choosing) {
+      if (row && key === "arrowright" && (selected || queued) && !choosing) {
         e.preventDefault();
         reader.current?.focus();
         return;
@@ -2207,7 +2254,9 @@ export function Workspace({
       }
       const index = row
         ? rows.indexOf(row)
-        : visible.findIndex((i) => i.id === selected?.id);
+        : isOutbox
+          ? outgoingRows.findIndex((r) => r === queued)
+          : visible.findIndex((i) => i.id === selected?.id);
       if (
         movement &&
         rows.length &&
@@ -2231,6 +2280,10 @@ export function Workspace({
         const next = step(rows, index);
         rows[next].focus();
         if (isDrafts || (mod && !e.shiftKey)) return;
+        if (isOutbox) {
+          rows[next].click();
+          return;
+        }
         const id = visible[next]?.id;
         if (!id) return;
         if (e.shiftKey) {
@@ -2239,7 +2292,7 @@ export function Workspace({
         } else if (!selectMode) rows[next].click();
         return;
       }
-      if (isDrafts || e.repeat) return;
+      if (isOutbox || isDrafts || e.repeat) return;
       const item = visible[index];
       if (!item) return;
       if (row && mod && key === " ") {
@@ -2301,11 +2354,7 @@ export function Workspace({
       window.removeEventListener("keydown", key);
     };
   });
-  const settingsShortcut = session.admin ? (
-    <IconButton name="Administration" onClick={openAdmin}>
-      <Settings />
-    </IconButton>
-  ) : (
+  const settingsShortcut = (
     <IconButton
       name="User settings"
       onClick={() =>
@@ -2324,12 +2373,17 @@ export function Workspace({
   }, [selected?.id, phone]);
   const edge = useSwipe("x", (dx) => {
     if (dx < 60 || busy) return;
-    if (selected) back();
+    if (selected || queued) back();
     else if (choosing) clearSelection();
     else setNav(true);
   });
   const index = visible.findIndex((i) => i.id === selected?.id);
   function step(direction: number) {
+    if (queued) {
+      const next = outgoingRows[outgoingRows.indexOf(queued) + direction];
+      if (next) setQueueSelection(queueKey(next));
+      return;
+    }
     const i = visible[index + direction];
     if (!i || index < 0) return;
     anchor.current = i.id;
@@ -2375,7 +2429,15 @@ export function Workspace({
       <Menu.Trigger
         render={
           <Button variant="ghost" aria-label="Account menu" size="sm">
-            <Avatar size="md" name={session.email} />
+            <Avatar
+              size="md"
+              name={session.settings.displayName || session.email}
+              src={
+                session.settings.myCard?.photo
+                  ? "data:image/png;base64," + session.settings.myCard.photo
+                  : undefined
+              }
+            />
           </Button>
         }
       />
@@ -2447,13 +2509,20 @@ export function Workspace({
             {phone ? <ChevronLeft /> : <PanelLeft />}
           </IconButton>
           {phone && <strong>Mailboxes</strong>}
-          {phone ? (
-            <IconButton name="Compose" onClick={compose}>
-              <SquarePen />
+          <div className="top-tools">
+            {phone && (
+              <IconButton name="Compose" onClick={compose}>
+                <SquarePen />
+              </IconButton>
+            )}
+            <IconButton name="Calendar" onClick={() => setTool("event")}>
+              <CalendarDays />
             </IconButton>
-          ) : (
-            session.admin && settingsShortcut
-          )}
+            <IconButton name="Contacts" onClick={() => setTool("contact")}>
+              <ContactRound />
+            </IconButton>
+            {settingsShortcut}
+          </div>
         </div>
         <nav aria-label="Mail folders">
           {activeBox && (
@@ -2487,6 +2556,13 @@ export function Workspace({
                 </Notice>
               )}
               {names.filter((f) => f.role === "inbox").map(folderRow)}
+              <ListRow
+                title="Outbox"
+                icon={<SendHorizontal />}
+                trailing={delayed.rows.length || undefined}
+                selected={isOutbox}
+                onClick={() => void navigate(() => switchFolder(OUTBOX))}
+              />
               {(["vip", "smart-flagged"] as const).map((kind) => {
                 const isVip = kind === "vip";
                 const title = isVip ? "VIP" : "Flagged";
@@ -2593,10 +2669,7 @@ export function Workspace({
             </ContextMenu.Popup>
           </ContextMenu.Root>
         </nav>
-        <div className="inbox-cleanup">
-          <ListRow title="Add mailbox" icon={<Plus />} onClick={addMailbox} />
-        </div>
-        <div className="inbox-cleanup">
+        <footer className="inbox-cleanup">
           <ListRow
             title="Cleanup"
             aria-description="Move matching Inbox messages to Junk"
@@ -2654,18 +2727,6 @@ export function Workspace({
               </Menu.Group>
             </Menu.Popup>
           </Menu.Root>
-        </div>
-        <footer className="personal-settings">
-          <ListRow
-            title="Settings"
-            icon={<Settings />}
-            onClick={() =>
-              void navigate(() => {
-                setNav(false);
-                setSettings("user");
-              })
-            }
-          />
         </footer>
       </aside>
     ),
@@ -2685,7 +2746,7 @@ export function Workspace({
               </IconButton>
             )}
             <span />
-            {!isDrafts && !choosing && (
+            {!isOutbox && !isDrafts && !choosing && (
               <Button
                 variant="ghost"
                 onClick={() => setSelectMode(true)}
@@ -2698,7 +2759,7 @@ export function Workspace({
           </div>
         )}
         <div className="search-line">
-          {phone && filterMenu}
+          {phone && !isOutbox && filterMenu}
           {!phone && (!desktopMode || collapsed) && (
             <IconButton
               name="Mailboxes"
@@ -2748,15 +2809,25 @@ export function Workspace({
             <span aria-live="polite">
               {choosing
                 ? ids.length + " selected"
-                : isDrafts
-                  ? mergedTotal.toLocaleString() +
-                    (mergedTotal === 1 ? " Draft" : " Drafts")
-                  : (list.data?.total?.toLocaleString() ?? "…") +
-                    " " +
-                    (list.data?.cached ? "cached messages" : "Messages")}
+                : isOutbox
+                  ? outgoingRows.length +
+                    (outgoingRows.length === 1 ? " Message" : " Messages")
+                  : isDrafts
+                    ? mergedTotal.toLocaleString() +
+                      (mergedTotal === 1 ? " Draft" : " Drafts")
+                    : (list.data?.total?.toLocaleString() ?? "…") +
+                      " " +
+                      (list.data?.cached ? "cached messages" : "Messages")}
             </span>
           </div>
-          {choosing ? (
+          {isOutbox ? (
+            <IconButton
+              name="Refresh"
+              onClick={() => void delayed.query.refetch()}
+            >
+              <RefreshCw />
+            </IconButton>
+          ) : choosing ? (
             <div className="list-actions mail-selection">
               <Checkbox
                 aria-label="Select all visible messages"
@@ -2881,6 +2952,14 @@ export function Workspace({
           data-windowed={windowList.windowed || undefined}
           aria-busy={windowList.loading}
         >
+          {isOutbox && (
+            <OutboxRows
+              rows={outgoingRows}
+              queue={delayed}
+              selected={queued}
+              open={(r) => void navigate(() => setQueueSelection(queueKey(r)))}
+            />
+          )}
           {windowList.windowed && (
             <div aria-hidden className="mail-row-measure" />
           )}
@@ -2911,7 +2990,9 @@ export function Workspace({
                         <span className="subject">
                           {d.Subject || "(No subject)"}
                         </span>
-                        <span className="preview">{d.body.slice(0, 100)}</span>
+                        <span className="preview">
+                          {(d.body || d.originalText || "").slice(0, 100)}
+                        </span>
                       </>
                     }
                     onClick={() => editDraft(d)}
@@ -3158,7 +3239,7 @@ export function Workspace({
                   : "No messages here"}
             </EmptyState>
           )}
-          {folder !== LOCAL && list.isPending && (
+          {!isOutbox && folder !== LOCAL && list.isPending && (
             <p className="empty-list">
               <Spinner label="Loading messages" />
             </p>
@@ -3215,7 +3296,7 @@ export function Workspace({
         className="reader"
         aria-label="Message"
       >
-        {phone && selected ? (
+        {phone && (selected || queued) ? (
           <div className="phone-nav">
             <IconButton name="Back to messages" onClick={back}>
               <ChevronLeft />
@@ -3224,14 +3305,22 @@ export function Workspace({
             <div className="phone-pill">
               <IconButton
                 name="Previous message"
-                disabled={busy || index <= 0}
+                disabled={
+                  busy ||
+                  (queued ? outgoingRows.indexOf(queued) <= 0 : index <= 0)
+                }
                 onClick={() => step(-1)}
               >
                 <ChevronUp />
               </IconButton>
               <IconButton
                 name="Next message"
-                disabled={busy || index < 0 || index >= visible.length - 1}
+                disabled={
+                  busy ||
+                  (queued
+                    ? outgoingRows.indexOf(queued) >= outgoingRows.length - 1
+                    : index < 0 || index >= visible.length - 1)
+                }
                 onClick={() => step(1)}
               >
                 <ChevronDown />
@@ -3326,7 +3415,15 @@ export function Workspace({
             </IconButton>
           </header>
         )}
-        {!selected ? (
+        {queued ? (
+          <OutboxMessage
+            key={queueKey(queued)}
+            identity={session.identity}
+            row={queued}
+            remove={delayed.remove}
+            dark={resolvedMode === "dark" && useDarkColors}
+          />
+        ) : !selected ? (
           <div className="reader-empty">
             <EmptyState icon={<Mail />}>
               Select a message to read it here.
@@ -3595,7 +3692,7 @@ export function Workspace({
                 <SquarePen />
               </IconButton>
             )}
-            {(!desktopMode || collapsed) && settingsShortcut}
+            {!phone && (desktopMode ? collapsed : !nav) && settingsShortcut}
             <IconButton
               name="Appearance"
               onClick={() => setSettings("appearance")}
@@ -3609,7 +3706,7 @@ export function Workspace({
           className={
             "workspace " +
             (nav ? "nav-open " : "") +
-            (selected || draft ? "reading" : "")
+            (selected || queued || draft ? "reading" : "")
           }
         >
           {desktopMode ? (
@@ -3920,6 +4017,37 @@ export function Workspace({
                 </form>
               </Dialog.Popup>
             </Dialog.Root>
+          )}
+          {tool && (
+            <Suspense fallback={<Spinner label="Opening" />}>
+              <Organizer
+                session={session}
+                kind={tool}
+                close={() => setTool(undefined)}
+                write={(email) => {
+                  setTool(undefined);
+                  void navigate(() => {
+                    setNav(false);
+                    setDraft({ ...newDraft(), To: email });
+                  });
+                }}
+                share={(title, file) => {
+                  setTool(undefined);
+                  void navigate(async () => {
+                    const d = { ...newDraft(), Subject: title };
+                    const form = new FormData();
+                    form.append("files", file);
+                    await api("drafts", d);
+                    await api(
+                      "draft-files?draft=" + encodeURIComponent(d.id),
+                      form,
+                    );
+                    setNav(false);
+                    setDraft({ ...d, updatedAt: Date.now() });
+                  });
+                }}
+              />
+            </Suspense>
           )}
           {settings && (
             <Suspense fallback={<Spinner label="Opening settings" />}>

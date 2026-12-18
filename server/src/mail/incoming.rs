@@ -211,7 +211,7 @@ fn run_actions(
                 "copy" | "move" | "junk" | "archive" | "trash"
             )
     }) {
-        folders::live(c)?
+        folders::mapped(u, db, folders::live(c)?)?
     } else {
         vec![]
     };
@@ -393,7 +393,8 @@ pub(super) fn apply(
         let (action, dest) = if rules.delete_blocked {
             ("delete", String::new())
         } else {
-            let (dest, create) = destination(&folders::live(c)?, "junk", "")?;
+            let (dest, create) =
+                destination(&folders::mapped(u, db, folders::live(c)?)?, "junk", "")?;
             if create {
                 c.create(encode(&dest))?;
             }

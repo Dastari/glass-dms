@@ -113,8 +113,23 @@ export function Compose({
   const qc = useQueryClient();
   const from = draft.From || session.email;
   const protocol = draft.fromProtocol || session.protocol;
-  const sender = session.mailboxes.find(
-    (m) => m.canSend && m.email === from && m.protocol === protocol,
+  const identities = session.mailboxes
+    .filter((m) => m.canSend)
+    .flatMap((m) =>
+      ["", ...(m.sendingAliases ?? [])].map((alias) => ({
+        mailbox: m,
+        alias,
+        value: JSON.stringify([m.protocol, m.email, alias]),
+        label: alias
+          ? alias + " · Alias of " + m.email
+          : m.email + " · " + m.protocol.toUpperCase(),
+      })),
+    );
+  const sender = identities.find(
+    (i) =>
+      i.mailbox.email === from &&
+      i.mailbox.protocol === protocol &&
+      i.alias === (draft.sendAs || ""),
   );
   const [bcc, setBcc] = useState(Boolean(initial.Bcc));
   const [dragging, setDragging] = useState(false);
@@ -328,6 +343,7 @@ export function Compose({
         inlineFiles: draft.inlineIds?.join(",") || "",
         From: from,
         fromProtocol: protocol,
+        sendAs: draft.sendAs || "",
         html,
         body,
       };
@@ -390,7 +406,7 @@ export function Compose({
           return sent;
         };
         if ((session.sendDelay ?? 10) > 0) {
-          hold(saved(draft), deliver);
+          await hold(saved(draft), message);
           finish("");
         } else finish(await deliver());
         return true;
@@ -463,7 +479,7 @@ export function Compose({
     !draft.Cc &&
     !draft.Bcc &&
     !!sender &&
-    session.mailboxes.filter((m) => m.canSend).length === 1;
+    identities.length === 1;
   const dismissSwipe = useSwipe("y", (dy) => {
     if (dy > 65 && !busy) void submit("save");
   });
@@ -557,23 +573,17 @@ export function Compose({
             <Select
               aria-label="From"
               disabled={busy}
-              value={sender ? protocol + ":" + from : null}
+              value={sender?.value ?? null}
               placeholder={
-                session.mailboxes.some((m) => m.canSend)
-                  ? "Choose mailbox"
+                identities.length
+                  ? "Choose From address"
                   : "Sending unavailable"
               }
-              options={session.mailboxes
-                .filter((m) => m.canSend)
-                .map((m) => ({
-                  value: m.protocol + ":" + m.email,
-                  label: m.email + " · " + m.protocol.toUpperCase(),
-                }))}
+              options={identities}
               onValueChange={async (v) => {
-                const m = session.mailboxes.find(
-                  (m) => m.protocol + ":" + m.email === v,
-                );
-                if (!m || m === sender) return;
+                const next = identities.find((i) => i.value === v);
+                if (!next || next === sender) return;
+                const m = next.mailbox;
                 setBusy(true);
                 setError("");
                 try {
@@ -585,7 +595,10 @@ export function Compose({
                       })
                     : session.settings;
                   setDraft((prev) =>
-                    withSignature({ ...prev, ...identity }, profile.signature),
+                    withSignature(
+                      { ...prev, ...identity, sendAs: next.alias },
+                      profile.signature,
+                    ),
                   );
                 } catch (e) {
                   setError((e as Error).message);

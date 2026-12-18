@@ -118,7 +118,11 @@ pub fn compose(
     let reply = field(&profile, "replyTo");
     let from = lettre::message::Mailbox::new(
         (!name.is_empty()).then(|| name.to_owned()),
-        user.email.parse()?,
+        match get("sendAs") {
+            "" => user.email.as_str(),
+            alias => alias,
+        }
+        .parse()?,
     );
     let mut builder = Message::builder()
         .from(from)
@@ -127,6 +131,17 @@ pub fn compose(
         .message_id(None);
     if !reply.is_empty() {
         builder = builder.reply_to(lettre::message::Mailbox::new(None, reply.parse()?));
+    }
+    let card = &profile["myCard"];
+    if !draft && card["sharePhoto"] == true {
+        use lettre::message::header::{HeaderName, HeaderValue};
+        let face = field(card, "face");
+        if !face.is_empty() {
+            builder = builder.raw_header(HeaderValue::new(
+                HeaderName::new_from_ascii_str("Face"),
+                face.to_owned(),
+            ));
+        }
     }
     let mut recipients = Vec::new();
     let mut blind = Vec::new();

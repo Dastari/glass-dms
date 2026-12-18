@@ -95,7 +95,7 @@ pub fn folders(u: &User, db: &Connection) -> Result<Vec<Value>> {
         folders::hosted(&engine::store()?, &u.email)?
     } else {
         match folders::remote(u) {
-            Ok(rows) => rows,
+            Ok(rows) => folders::mapped(u, db, rows)?,
             Err(e) if offline(&e) => {
                 let stored: String = db.query_row(
                     "SELECT listing FROM folder_cache WHERE account=?",
@@ -107,6 +107,17 @@ pub fn folders(u: &User, db: &Connection) -> Result<Vec<Value>> {
             Err(e) => return Err(e),
         }
     };
+    if u.remote.is_some()
+        && let Some(n) = out
+            .iter()
+            .find(|r| r["role"] == "inbox")
+            .and_then(|r| r["unread"].as_i64())
+    {
+        db.execute(
+            "INSERT OR REPLACE INTO inbox_badge VALUES(?,?)",
+            params![u.owner, n],
+        )?;
+    }
     db.execute(
         "INSERT OR REPLACE INTO folder_cache VALUES(?,?)",
         params![u.owner, serde_json::to_string(&out)?],
@@ -166,6 +177,17 @@ fn sync(
     order: &str,
 ) -> Result<(String, Vec<String>, usize)> {
     let mut c = protocol::imap(u)?;
+    if f == "INBOX"
+        && page == 0
+        && u.remote.is_some()
+        && let Ok(status) = c.status("INBOX", "(UNSEEN)")
+        && let Some(n) = status.unseen
+    {
+        db.execute(
+            "INSERT OR REPLACE INTO inbox_badge VALUES(?,?)",
+            params![u.owner, n],
+        )?;
+    }
     let selected = c.examine(encode(f))?;
     let g = selected.uid_validity.context("UIDVALIDITY")?.to_string();
     // The initial page still reconciles the cache and processes incoming
@@ -486,7 +508,7 @@ fn flag_change(action: &str) -> Option<&'static str> {
     }
 }
 
-fn message(
+pub(crate) fn message(
     u: &User,
     db: &Connection,
     f: &str,
@@ -664,6 +686,24 @@ pub(super) fn send(
 ) -> Result<Response> {
     let id = field(d, "id");
     ensure!(!id.is_empty());
+    let alias = field(d, "sendAs");
+    if !alias.is_empty()
+        && (sender.remote.is_some()
+            || !engine::enabled()
+            || !engine::ownership::sending_aliases(&engine::store()?, &sender.email)?
+                .iter()
+                .any(|a| a == alias))
+    {
+        return Ok(error(
+            403,
+            "This alias is no longer available. Choose another From address.",
+        ));
+    }
+    let envelope = if alias.is_empty() {
+        &sender.email
+    } else {
+        alias
+    };
     // A linked From mailbox owns its profile, Sent copies and recipient
     // history. The composing mailbox owns attachments and idempotency state.
     let linked = (u.owner != sender.owner)
@@ -704,7 +744,7 @@ pub(super) fn send(
         });
     }
     let mut uncertain = false;
-    let refused = match protocol::submit(sender, &recipients, &raw, &mut uncertain) {
+    let refused = match protocol::submit(sender, envelope, &recipients, &raw, &mut uncertain) {
         Ok(w) => w,
         Err(_) if uncertain => return Ok(pending()),
         Err(e) => {
@@ -930,6 +970,7 @@ pub fn handle(
                     "Subject",
                     "From",
                     "fromProtocol",
+                    "sendAs",
                     "insertedSignature",
                     "originalFolder",
                     "originalGeneration",

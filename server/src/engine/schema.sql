@@ -9,6 +9,15 @@ CREATE TABLE IF NOT EXISTS aliases(address TEXT PRIMARY KEY, email TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS boxes(id INTEGER PRIMARY KEY AUTOINCREMENT,email TEXT NOT NULL REFERENCES accounts(email),name TEXT NOT NULL,next INTEGER NOT NULL DEFAULT 1,subscribed INTEGER NOT NULL DEFAULT 1, UNIQUE(email,name));
 CREATE TABLE IF NOT EXISTS letters(id INTEGER PRIMARY KEY AUTOINCREMENT,box INTEGER NOT NULL REFERENCES boxes(id) ON DELETE CASCADE,uid INTEGER NOT NULL, flags TEXT NOT NULL,received INTEGER NOT NULL DEFAULT(unixepoch()),raw BLOB NOT NULL, UNIQUE(box,uid));
 CREATE TABLE IF NOT EXISTS spool(id INTEGER PRIMARY KEY AUTOINCREMENT,sender TEXT NOT NULL,rcpt TEXT NOT NULL,raw BLOB NOT NULL, created INTEGER NOT NULL DEFAULT(unixepoch()), retry INTEGER NOT NULL DEFAULT(unixepoch()), attempts INTEGER NOT NULL DEFAULT 0);
+-- One SMTP submission can leave several independently retried recipients.
+-- Keep the batch id stable even when its first recipient has been delivered.
+CREATE INDEX IF NOT EXISTS spool_owner ON spool(lower(sender),id);
+CREATE TABLE IF NOT EXISTS spool_message(
+ id INTEGER PRIMARY KEY REFERENCES spool(id) ON DELETE CASCADE,
+ batch INTEGER NOT NULL, subject TEXT NOT NULL, reserved INTEGER NOT NULL DEFAULT 0);
+CREATE TRIGGER IF NOT EXISTS spool_reservation AFTER UPDATE OF retry ON spool BEGIN
+ UPDATE spool_message SET reserved=(new.attempts=old.attempts AND new.retry>unixepoch()) WHERE id=new.id;
+END;
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sources(
  id INTEGER PRIMARY KEY AUTOINCREMENT,email TEXT NOT NULL REFERENCES accounts(email),
@@ -202,3 +211,7 @@ END;
 CREATE TRIGGER IF NOT EXISTS remove_owner_devices AFTER DELETE ON accounts BEGIN
  DELETE FROM app_passwords WHERE owner=old.email;
 END;
+CREATE TABLE IF NOT EXISTS import_jobs(
+ source INTEGER PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,
+ state TEXT NOT NULL DEFAULT 'queued', total INTEGER, generation INTEGER,
+ started INTEGER NOT NULL DEFAULT(unixepoch()), finished INTEGER);

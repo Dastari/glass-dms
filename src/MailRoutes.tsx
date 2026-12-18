@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "glass-ux/button";
 import { confirm } from "glass-ux/alert-dialog";
-import { EmailInput } from "glass-ux/email-field";
+import { Input } from "glass-ux/input";
 import { Field } from "glass-ux/field";
 import { Notice } from "glass-ux/notice";
 import { Select } from "glass-ux/select";
@@ -18,12 +18,15 @@ type Routes = {
   forward: string | null;
 };
 export function MailRoutes({ session: s }: { session: Session }) {
+  const cache = useQueryClient();
   const [alias, setAlias] = useState("");
+  const [domain, setDomain] = useState<string>();
   const [choice, setChoice] = useState<string>();
-  const request = (action: string, address?: string) =>
+  const request = (action: string, address?: string, allDomains?: string[]) =>
     api<Routes>("mailbox-settings", {
       action,
       address,
+      allDomains,
       mailboxEmail: s.email,
       mailboxProtocol: s.protocol,
     });
@@ -33,12 +36,25 @@ export function MailRoutes({ session: s }: { session: Session }) {
     retry: false,
   });
   const change = useMutation({
-    mutationFn: ({ action, address }: { action: string; address: string }) =>
-      request(action, address),
+    mutationFn: ({
+      action,
+      address,
+      allDomains,
+    }: {
+      action: string;
+      address: string;
+      allDomains?: string[];
+    }) => request(action, address, allDomains),
     onSuccess: async (_, input) => {
-      if (input.action === "alias-add") setAlias("");
+      if (input.action === "alias-add") {
+        setAlias("");
+        setDomain(undefined);
+      }
       if (input.action === "forward") setChoice(undefined);
-      await query.refetch();
+      await Promise.all([
+        query.refetch(),
+        cache.invalidateQueries({ queryKey: ["session"] }),
+      ]);
       toast.success("Delivery settings updated");
     },
     onError: (e) => toast.danger(e.message),
@@ -46,13 +62,19 @@ export function MailRoutes({ session: s }: { session: Session }) {
   if (query.error) return <Notice tone="danger">{query.error.message}</Notice>;
   const data = query.data;
   if (!data) return <p>Loading delivery settings…</p>;
+  const ownDomain = s.email.split("@")[1];
+  const target =
+    domain ?? (data.domains.includes(ownDomain) ? ownDomain : data.domains[0]);
+  const all = target === "*";
+  const local = alias.trim();
+  const invalid = local.includes("@") || /\s/.test(local);
   const selected = choice ?? data.forward ?? "";
   return (
     <div className="linked-mail">
       <strong>Aliases</strong>
       <p>
         Mail to these addresses is delivered to {s.email} and follows its
-        forwarding settings.
+        forwarding settings. Choose an active alias in From when composing.
       </p>
       {data.aliases.map((address) => (
         <SettingRow
@@ -83,22 +105,89 @@ export function MailRoutes({ session: s }: { session: Session }) {
           }
         />
       ))}
-      <Field
-        label="New alias"
-        description={"Authorised domains · " + data.domains.join(", ")}
-      >
-        <EmailInput
-          value={alias}
-          onValueChange={setAlias}
-          placeholder={"name@" + data.domains[0]}
-        />
-      </Field>
-      <Button
-        disabled={!alias.trim() || change.isPending}
-        onClick={() => change.mutate({ action: "alias-add", address: alias })}
-      >
-        Add alias
-      </Button>
+      {data.domains.length ? (
+        <>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns:
+                "repeat(auto-fit, minmax(min(100%, 14rem), 1fr))",
+              gap: "0.75rem",
+            }}
+          >
+            <Field label="Alias name">
+              <Input
+                value={alias}
+                autoCapitalize="none"
+                autoComplete="off"
+                disabled={change.isPending}
+                placeholder="orders"
+                onChange={(e) => {
+                  const value = e.target.value;
+                  const [part, suffix, ...extra] = value.trim().split("@");
+                  if (
+                    !extra.length &&
+                    suffix &&
+                    data.domains.includes(suffix.toLowerCase())
+                  ) {
+                    setAlias(part);
+                    setDomain(suffix.toLowerCase());
+                  } else setAlias(value);
+                }}
+              />
+            </Field>
+            <Field label="Domain">
+              <Select
+                aria-label="Alias domain"
+                disabled={change.isPending}
+                value={target}
+                onValueChange={(v) => setDomain(v || undefined)}
+                options={[
+                  ...data.domains.map((value) => ({
+                    value,
+                    label: "@" + value,
+                  })),
+                  ...(data.domains.length > 1
+                    ? [{ value: "*", label: "All authorised domains" }]
+                    : []),
+                ]}
+              />
+            </Field>
+          </div>
+          {invalid ? (
+            <Notice tone="danger">
+              Enter just the name before @ or paste an address on an authorised
+              domain.
+            </Notice>
+          ) : (
+            local && (
+              <small style={{ overflowWrap: "anywhere" }}>
+                {(all ? data.domains : [target])
+                  .map((d) => local + "@" + d)
+                  .join(", ")}
+              </small>
+            )
+          )}
+          <Button
+            disabled={!local || invalid || change.isPending}
+            onClick={() =>
+              change.mutate(
+                all
+                  ? {
+                      action: "alias-add",
+                      address: local,
+                      allDomains: data.domains,
+                    }
+                  : { action: "alias-add", address: local + "@" + target },
+              )
+            }
+          >
+            {all ? "Add " + data.domains.length + " aliases" : "Add alias"}
+          </Button>
+        </>
+      ) : (
+        <Notice>No authorised domains are available for new aliases.</Notice>
+      )}
       <strong>Forwarding</strong>
       {data.managed ? (
         <Notice>Forwarding is managed by your administrator.</Notice>

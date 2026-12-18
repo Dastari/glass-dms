@@ -289,6 +289,7 @@ pub fn retrieve(user: &User, db: &mut Connection) -> Result<()> {
 // The connection has already been authenticated by system trust or an exact certificate pin.
 pub fn submit(
     user: &User,
+    envelope: &str,
     recipients: &[String],
     raw: &[u8],
     uncertain: &mut bool,
@@ -325,7 +326,7 @@ pub fn submit(
         "authentication mechanism unavailable"
     );
     let mut options = String::new();
-    if !user.email.is_ascii()
+    if !envelope.is_ascii()
         || recipients.iter().any(|s| !s.is_ascii())
         || engine::has_utf8_headers(raw)?
     {
@@ -346,7 +347,7 @@ pub fn submit(
         ))
     };
     ensure!(wire.smtp(&format!("AUTH {mechanism} {auth}"))? == 235);
-    ensure!(wire.smtp(&format!("MAIL FROM:<{}>{options}", user.email))? == 250);
+    ensure!(wire.smtp(&format!("MAIL FROM:<{envelope}>{options}"))? == 250);
     let mut refused = Vec::new();
     for rcpt in recipients {
         if !matches!(wire.smtp(&format!("RCPT TO:<{rcpt}>"))?, 250..=252) {

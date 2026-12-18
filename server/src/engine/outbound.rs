@@ -210,7 +210,14 @@ impl<'a> Submission<'a> {
         Ok(())
     }
 }
-fn deliver(db: &Connection, mode: &str, from: &str, to: &str, raw: &[u8]) -> Result<()> {
+fn deliver(
+    db: &Connection,
+    mailbox: &str,
+    mode: &str,
+    from: &str,
+    to: &str,
+    raw: &[u8],
+) -> Result<()> {
     let msg = Submission::new(from, to, raw)?;
     let domain = from.rsplit_once('@').context("sender domain")?.1;
     let backup = fallback(db, domain, mode)?;
@@ -221,7 +228,10 @@ fn deliver(db: &Connection, mode: &str, from: &str, to: &str, raw: &[u8]) -> Res
         }
         Ok(result)
     })?;
-    ensure!(ownership::allowed(db, from)?, "sender disabled");
+    ensure!(
+        ownership::can_send_as(db, mailbox, from)?,
+        "sender disabled"
+    );
     msg.send(&mut connection)
 }
 // Only an unavailable transport can try the next route. Authentication,
@@ -416,16 +426,33 @@ fn notify_sender(db: &Connection, id: i64, status: &str) -> Result<()> {
     }
     Ok(())
 }
+// The queue belongs to the authenticated mailbox. SMTP required the signed
+// From address to match the envelope at submission. Recheck it on every retry.
+fn envelope_sender(db: &Connection, mailbox: &str, raw: &[u8]) -> Result<String> {
+    let message = mail_parser::MessageParser::default()
+        .parse_headers(raw)
+        .context("invalid headers")?;
+    let from = message
+        .from()
+        .and_then(|a| a.first())
+        .and_then(|a| a.address())
+        .and_then(super::smtp::mailbox)
+        .context("invalid From")?;
+    ensure!(
+        ownership::can_send_as(db, mailbox, &from)?,
+        "sender disabled"
+    );
+    Ok(from)
+}
 fn drain() -> Result<bool> {
     let db = store()?;
-    let Some((id, from, to, raw, attempt)) = claim(&db)? else {
+    let Some((id, mailbox, to, raw, attempt)) = claim(&db)? else {
         return Ok(false);
     };
-    let result = from
-        .rsplit_once('@')
-        .context("missing sender domain")
-        .and_then(|(_, domain)| mode(&db, domain))
-        .and_then(|route| deliver(&db, &route, &from, &to, &raw));
+    let result = envelope_sender(&db, &mailbox, &raw).and_then(|from| {
+        let domain = from.rsplit_once('@').context("missing sender domain")?.1;
+        deliver(&db, &mailbox, &mode(&db, domain)?, &from, &to, &raw)
+    });
     finish(&db, id, attempt, result)?;
     Ok(true)
 }
@@ -444,6 +471,23 @@ pub fn start() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queued_alias_requires_original_owner_and_current_grant() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(include_str!("schema.sql"))?;
+        db.execute_batch("INSERT INTO domains(name,dkim) VALUES ('one.test',X'FF'), ('two.test',X'FF');
+            INSERT INTO accounts(email,domain,hash) VALUES ('me@one.test','one.test','x'), ('other@one.test','one.test','x');
+            INSERT INTO aliases VALUES ('alias@two.test','me@one.test');")?;
+        let owner = "me@one.test";
+        let raw = b"From: Example <alias@two.test>\r\n\r\nbody";
+        ownership::set_domains(&db, owner, &["one.test".into(), "two.test".into()])?;
+        assert_eq!(envelope_sender(&db, owner, raw)?, "alias@two.test");
+        assert!(envelope_sender(&db, "other@one.test", raw).is_err());
+        ownership::set_domains(&db, owner, &["one.test".into()])?;
+        assert!(envelope_sender(&db, owner, raw).is_err());
+        Ok(())
+    }
 
     #[test]
     fn utf8_headers_require_negotiation_even_on_ascii_envelope() -> Result<()> {

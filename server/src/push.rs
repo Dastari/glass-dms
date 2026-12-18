@@ -441,6 +441,46 @@ pub fn start() {
     }
 }
 
+// Keep provider sessions out of the badge polling path. IMAP counts are
+// refreshed by LIST/STATUS and by background checks.
+pub fn badge(primary: &User) -> Result<Response> {
+    let cache = storage::account(&primary.owner)?;
+    let native = engine::enabled().then(engine::store).transpose()?;
+    let mut unread = 0i64;
+    for entry in links::mailboxes(primary)? {
+        if entry["disabled"] == true {
+            continue;
+        }
+        let Ok(user) = links::load(
+            &cache,
+            primary,
+            field(&entry, "email"),
+            field(&entry, "protocol"),
+        ) else {
+            continue;
+        };
+        if let Some(db) = &native
+            && user.remote.is_none()
+            && user.protocol == "imap"
+        {
+            if entry["primary"] != true
+                && engine::verify_account(&user.email, &user.password).is_err()
+            {
+                continue;
+            }
+            unread+=db.query_row(r"SELECT count(*) FROM boxes b JOIN letters l ON l.box=b.id WHERE b.email=? AND b.name='INBOX' AND instr(' ' || lower(l.flags) || ' ', ' \seen ') = 0",[&user.email],|r|r.get::<_,i64>(0))?;
+        } else {
+            let db = storage::account(&user.owner)?;
+            unread += if user.protocol == "pop" {
+                db.query_row("SELECT count(*) FROM messages WHERE account=? AND folder='INBOX' AND generation='pop' AND NOT json_extract(summary,'$.seen')",[&user.owner],|r|r.get::<_,i64>(0))?
+            } else {
+                db.query_row("SELECT coalesce((SELECT unread FROM inbox_badge WHERE account=?1),max(json_extract(j.value,'$.unread')),0) FROM folder_cache f,json_each(f.listing) j WHERE account=?1 AND json_extract(j.value,'$.role')='inbox'",[&user.owner],|r|r.get::<_,i64>(0))?
+            };
+        }
+    }
+    Ok(Json(json!({"unread":unread})).into_response())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

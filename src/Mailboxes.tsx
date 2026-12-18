@@ -1,3 +1,5 @@
+import { DavSettings } from "./DavSettings";
+import { CalendarDays } from "lucide-react";
 import { EmailInput } from "glass-ux/email-field";
 import { behaviourSections } from "./Behaviour";
 import { DataTable, createDataTableColumns } from "glass-ux/data-table";
@@ -7,7 +9,7 @@ import { defineActions } from "glass-ux/actions";
 import { IconSettings, IconLinkOff, IconArrowRight } from "glass-ux/icons";
 import { toast } from "glass-ux/toast";
 import { Spinner } from "glass-ux/spinner";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Plus,
   Contact,
@@ -352,6 +354,19 @@ export function MailboxEditor({
       <ConnectionDetails session={selected} />
     ),
   });
+  sections.push({
+    value: "dav",
+    label: "Calendars and contacts",
+    icon: <CalendarDays />,
+    content: <DavSettings email={m.email} protocol={m.protocol} />,
+  });
+  if (remote && m.protocol === "imap")
+    sections.push({
+      value: "mapping",
+      label: "Special folders",
+      icon: <MailboxIcon />,
+      content: <FolderMapping m={m} />,
+    });
   if (!m.primary)
     sections.push({
       value: "reconnect",
@@ -760,5 +775,85 @@ export function ConnectionDetails({ session }: { session: Session }) {
         ]}
       />
     </section>
+  );
+}
+
+function FolderMapping({ m }: { m: Mailbox }) {
+  const client = useQueryClient();
+  const target = { mailboxEmail: m.email, mailboxProtocol: m.protocol };
+  const listing = useQuery({
+    queryKey: ["mapping", target],
+    queryFn: () =>
+      api<{
+        folders: { name: string; role: string }[];
+        mapping: Record<string, string>;
+      }>("folder-mapping", target),
+  });
+  const [edits, setEdits] = useState<Record<string, string>>();
+  const [busy, setBusy] = useState(false);
+  if (listing.error)
+    return <Notice tone="danger">{listing.error.message}</Notice>;
+  if (!listing.data) return <Spinner label="Reading IMAP folders" />;
+  const { folders, mapping } = listing.data,
+    values = edits ?? mapping;
+  const options = folders
+    .filter((f) => f.role !== "inbox")
+    .map((f) => ({ label: f.name, value: f.name }));
+  return (
+    <div className="linked-mail">
+      <strong>Special folders</strong>
+      <small>
+        Automatic follows the server’s folder flags. Changing the destination
+        leaves existing messages in place.
+      </small>
+      {["Sent", "Drafts", "Archive", "Junk", "Trash"].map((label) => {
+        const key = label.toLowerCase(),
+          auto = folders.find((f) => f.role === key)?.name || label;
+        return (
+          <Field key={key} label={label}>
+            <Select
+              aria-label={label}
+              value={values[key] || "\u0000auto"}
+              placeholder={"Automatic · " + auto}
+              options={[
+                { value: "\u0000auto", label: "Automatic · " + auto },
+                ...options,
+              ]}
+              onValueChange={(v) => {
+                const next = { ...values };
+                if (v && v !== "\u0000auto") next[key] = v;
+                else delete next[key];
+                setEdits(next);
+              }}
+            />
+          </Field>
+        );
+      })}
+      <Button
+        disabled={!edits || busy}
+        onClick={async () => {
+          setBusy(true);
+          try {
+            await api("folder-mapping", { ...target, mapping: values });
+            await Promise.all(
+              ["folders", "linked-folders", "mapping"].map((key) =>
+                client.invalidateQueries({ queryKey: [key] }),
+              ),
+            );
+            setEdits(undefined);
+            toast.info("Folder mapping saved");
+          } catch (e) {
+            toast.danger((e as Error).message);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        Save folders
+      </Button>
+      <Button variant="ghost" onClick={() => setEdits({})}>
+        Use automatic folders
+      </Button>
+    </div>
   );
 }

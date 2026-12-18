@@ -211,6 +211,14 @@ fn deliver(
     } else {
         None
     };
+    let subject = parsed
+        .as_ref()
+        .and_then(|m| m.subject())
+        .unwrap_or("")
+        .chars()
+        .take(998)
+        .collect::<String>();
+    let mut batch = None;
     let international = parsed
         .as_ref()
         .map(international_headers)
@@ -218,13 +226,17 @@ fn deliver(
         .unwrap_or(false);
     ensure!(!international || path.utf8, "SMTPUTF8 required");
     if let Some(email) = user {
+        ensure!(
+            ownership::can_send_as(db, email, sender)?,
+            "sender disabled"
+        );
         let m = parsed.as_ref().context("invalid From")?;
         ensure!(
             m.from().is_some_and(|a| a.iter().count() == 1
                 && a.first()
                     .and_then(|a| a.address())
                     .and_then(mailbox)
-                    .is_some_and(|s| s.eq_ignore_ascii_case(email)))
+                    .is_some_and(|s| s.eq_ignore_ascii_case(sender)))
                 && m.headers()
                     .iter()
                     .filter(|h| h.name.as_str().eq_ignore_ascii_case("from"))
@@ -232,7 +244,7 @@ fn deliver(
                     == 1,
             "invalid From"
         );
-        let domain = email.rsplit_once('@').context("domain")?.1;
+        let domain = sender.rsplit_once('@').context("domain")?.1;
         let key: Vec<u8> = db.query_row(
             "SELECT dkim FROM domains WHERE name=? AND enabled=1",
             [domain],
@@ -260,8 +272,8 @@ fn deliver(
         raw = [sig.as_bytes(), &raw].concat();
     }
     let mut folder = "INBOX";
-    let mut authenticated_domain = user.and_then(|email| {
-        email
+    let mut authenticated_domain = user.and_then(|_| {
+        sender
             .rsplit_once('@')
             .map(|(_, domain)| domain.to_ascii_lowercase())
     });
@@ -292,7 +304,7 @@ fn deliver(
     let tx = db.unchecked_transaction()?;
     if let Some(email) = user {
         ensure!(
-            email.eq_ignore_ascii_case(sender) && ownership::allowed(&tx, email)?,
+            ownership::can_send_as(&tx, email, sender)?,
             "sender disabled"
         );
     }
@@ -320,7 +332,12 @@ fn deliver(
             ensure!(user.is_some() && !local(&tx, to)? && outbound::enabled());
             tx.execute(
                 "INSERT INTO spool(sender,rcpt,raw) VALUES(?,?,?)",
-                params![sender, to, raw],
+                params![user.context("authenticated sender")?, to, raw],
+            )?;
+            let id = tx.last_insert_rowid();
+            tx.execute(
+                "INSERT INTO spool_message(id,batch,subject) VALUES(?,?,?)",
+                params![id, *batch.get_or_insert(id), subject],
             )?;
         }
     }
@@ -649,9 +666,8 @@ fn session(
                         && !text.windows(3).any(|w| w == b"<> "))
                 {
                     "501 Invalid reverse path"
-                } else if user.as_ref().is_some_and(|s| {
-                    !s.eq_ignore_ascii_case(address.as_deref().unwrap_or_default())
-                }) {
+                } else if matches!(user.as_deref(),Some(s) if !ownership::can_send_as(db,s,address.as_deref().unwrap_or_default())?)
+                {
                     "553 Sender not authorized"
                 } else if from.size > LIMIT {
                     "552 Message too large"
@@ -833,11 +849,13 @@ mod tests {
         let alias = "alias@two.test";
         assert!(resolve(&db, alias)?.is_none());
         ownership::set_domains(&db, owner, &["one.test".into(), "two.test".into()])?;
+        assert!(ownership::can_send_as(&db, owner, alias)?);
         assert_eq!(resolve(&db, alias)?.as_deref(), Some(owner));
         db.execute_batch(
             "INSERT INTO accounts(email,domain,hash) VALUES ('dest@one.test','one.test','x');
         INSERT INTO local_redirects VALUES ('me@one.test','dest@one.test');",
         )?;
+        assert!(!ownership::can_send_as(&db, "dest@one.test", alias)?);
         assert_eq!(resolve(&db, alias)?.as_deref(), Some("dest@one.test"));
         assert_eq!(resolve(&db, owner)?.as_deref(), Some("dest@one.test"));
         db.execute(
@@ -846,6 +864,8 @@ mod tests {
         )?;
         assert!(resolve(&db, alias)?.is_none());
         db.execute("DELETE FROM local_redirects", [])?;
+        ownership::set_domains(&db, owner, &["one.test".into()])?;
+        assert!(!ownership::can_send_as(&db, owner, alias)?);
         ownership::set_domains(&db, owner, &["two.test".into()])?;
         assert!(resolve(&db, alias)?.is_none());
         assert!(resolve(&db, owner)?.is_none());

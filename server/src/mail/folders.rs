@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn live(c: &mut protocol::Imap) -> Result<Vec<Value>> {
+pub(crate) fn live(c: &mut protocol::Imap) -> Result<Vec<Value>> {
     let names = c.list(Some(""), Some("*"))?;
     let subscribed = c.lsub(Some(""), Some("*")).ok();
     let mut result = vec![];
@@ -10,6 +10,19 @@ pub(super) fn live(c: &mut protocol::Imap) -> Result<Vec<Value>> {
         }
         let name = decode(n.name()).unwrap_or_else(|| n.name().into());
         let mut entry = folder(&name, n.attributes());
+        if entry["role"] == "folder"
+            && let Some((prefix, leaf)) = name.split_once('/')
+            && matches!(prefix, "[Gmail]" | "[Google Mail]")
+        {
+            entry["role"] = json!(match leaf {
+                "Sent Mail" | "Sent Items" => "sent",
+                "Drafts" => "drafts",
+                "Spam" => "junk",
+                "Trash" | "Bin" => "trash",
+                "All Mail" | "Important" | "Starred" => "special",
+                _ => "folder",
+            });
+        }
         entry["delimiter"] = json!(n.delimiter());
         entry["canNest"] =
             json!(n.delimiter().is_some() && !n.attributes().contains(&NameAttribute::NoInferiors));
@@ -19,6 +32,20 @@ pub(super) fn live(c: &mut protocol::Imap) -> Result<Vec<Value>> {
                 .map(|list| list.iter().any(|s| s.name() == n.name()))
         );
         result.push(entry);
+    }
+    // Prefer explicit SPECIAL-USE flags over an ordinary folder with a
+    // matching English name. Some servers only advertise Gmail's paths.
+    for role in ROLES {
+        let priority = result
+            .iter()
+            .position(|row| row["role"] == role && !field(row, "name").eq_ignore_ascii_case(role));
+        if let Some(index) = priority {
+            for (n, row) in result.iter_mut().enumerate() {
+                if n != index && row["role"] == role {
+                    row["role"] = json!("special");
+                }
+            }
+        }
     }
     Ok(result)
 }
@@ -218,7 +245,7 @@ pub(super) fn change(u: &User, db: &mut Connection, d: &Value) -> Result<Value> 
     };
     // Mutations must always use a live LIST, never the offline fallback.
     let entries = match &mut client {
-        Some(c) => live(c)?,
+        Some(c) => mapped(u, db, live(c)?)?,
         None => super::folders(u, db)?,
     };
     let mut renames = vec![];
@@ -630,4 +657,77 @@ fn cleanup_and_junk_empty_preserve_unmatched_mail() -> Result<()> {
         2
     );
     Ok(())
+}
+
+const ROLES: [&str; 5] = ["sent", "drafts", "archive", "junk", "trash"];
+fn mapping(db: &Connection, owner: &str) -> Result<Value> {
+    let saved: Option<String> = db
+        .query_row(
+            "SELECT mapping FROM folder_mapping WHERE account=?",
+            [owner],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(serde_json::from_str(saved.as_deref().unwrap_or("{}"))?)
+}
+fn assign(entries: &mut [Value], map: &Value) {
+    let available: HashSet<_> = entries
+        .iter()
+        .map(|r| field(r, "name").to_owned())
+        .collect();
+    for row in entries.iter_mut() {
+        let role = field(row, "role").to_string();
+        let name = field(row, "name").to_string();
+        if let Some(key) = ROLES.iter().find(|k| map[**k] == name) {
+            row["role"] = json!(key);
+        } else if available.contains(field(map, &role)) && ROLES.contains(&role.as_str()) {
+            row["role"] = json!("special");
+        }
+    }
+}
+pub(super) fn mapped(u: &User, db: &Connection, mut rows: Vec<Value>) -> Result<Vec<Value>> {
+    if u.remote.is_some() {
+        assign(&mut rows, &mapping(db, &u.owner)?);
+    }
+    Ok(rows)
+}
+pub(crate) fn configure(u: &User, d: &Value) -> Result<Response> {
+    if u.remote.is_none() || u.protocol != "imap" {
+        return Ok(error(400, "Choose a linked IMAP account."));
+    }
+    let db = storage::account(&u.owner)?;
+    let rows = live(&mut protocol::imap(u)?)?;
+    if let Some(map) = d.get("mapping") {
+        let mut names = HashSet::new();
+        if !map.as_object().is_some_and(|obj| {
+            obj.iter().all(|(role, name)| {
+                ROLES.contains(&role.as_str())
+                    && name.is_string()
+                    && names.insert(name)
+                    && rows
+                        .iter()
+                        .any(|r| r["name"] == *name && r["role"] != "inbox")
+            })
+        }) {
+            return Ok(error(
+                400,
+                "Choose a different existing folder for each role.",
+            ));
+        }
+        let tx = db.unchecked_transaction()?;
+        tx.execute(
+            "INSERT OR REPLACE INTO folder_mapping VALUES(?,?)",
+            params![u.owner, map.to_string()],
+        )?;
+        tx.execute("DELETE FROM folder_cache WHERE account=?", [&u.owner])?;
+        tx.commit()?;
+    }
+    Ok(Json(json!({"folders":rows,"mapping":mapping(&db,&u.owner)?})).into_response())
+}
+#[test]
+fn mapped_role_wins() {
+    let mut rows = [folder("Sent", &[]), folder("[Gmail]/Sent Mail", &[])];
+    assign(&mut rows, &json!({"sent":"[Gmail]/Sent Mail"}));
+    assert_eq!(rows[1]["role"], "sent");
+    assert_eq!(rows[0]["role"], "special");
 }

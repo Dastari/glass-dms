@@ -15,3 +15,8 @@ CREATE TABLE IF NOT EXISTS push_devices(
 CREATE TABLE IF NOT EXISTS push_cursors(
  session BLOB REFERENCES push_devices(session) ON DELETE CASCADE,
  scope TEXT NOT NULL, cursor TEXT NOT NULL, PRIMARY KEY(session,scope));
+CREATE TABLE IF NOT EXISTS outbox(
+ account TEXT, draft TEXT, session BLOB NOT NULL REFERENCES browser_sessions(digest) ON DELETE CASCADE,
+ due INTEGER NOT NULL, state TEXT NOT NULL, subject TEXT, recipients TEXT, payload BLOB, note TEXT,
+ PRIMARY KEY(account,draft));
+CREATE INDEX IF NOT EXISTS outbox_due ON outbox(state,due);

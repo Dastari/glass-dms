@@ -2203,6 +2203,28 @@ export default function Admin({
   }
   const filter = (value: string) =>
     value.toLowerCase().includes(search.toLowerCase().trim());
+  const mailboxes = (state?.accounts ?? []).filter((a) =>
+    filter(
+      [
+        a.address,
+        a.description,
+        a.owner,
+        ...a.aliases.map((x) => x.address),
+      ].join(" "),
+    ),
+  );
+  const mailboxDomain = (a: Account) =>
+    a.address.slice(a.address.lastIndexOf("@") + 1).toLowerCase();
+  const counts = new Map<string, number>();
+  for (const mailbox of mailboxes) {
+    const domain = mailboxDomain(mailbox);
+    counts.set(domain, (counts.get(domain) ?? 0) + 1);
+  }
+  const mailboxGroups = Array.from(counts, ([id, count]) => ({
+    id,
+    label: id,
+    count,
+  })).sort((a, b) => a.id.localeCompare(b.id));
   const controls = (kind: string, disabled = false) => (
     <div className="admin-actions">
       <SearchField
@@ -2226,7 +2248,7 @@ export default function Admin({
             : setEditor("new-" + kind)
         }
       >
-        New {kind === "mailbox" ? "user" : kind}
+        New {kind}
       </Button>
     </div>
   );
@@ -2284,7 +2306,7 @@ export default function Admin({
         },
         ...[
           {
-            label: "Sign-in access",
+            label: "Users and access",
             value: "signins",
             icon: <KeyRound />,
             layout: "fill" as const,
@@ -2349,7 +2371,7 @@ export default function Admin({
           },
         ],
         {
-          label: "Users and mailboxes",
+          label: "Hosted mailboxes",
           value: "accounts",
           icon: <Users />,
           layout: "fill",
@@ -2363,16 +2385,8 @@ export default function Admin({
               }}
               actions={actions?.mail}
               label="Mail accounts"
-              rows={state.accounts.filter((a) =>
-                filter(
-                  [
-                    a.address,
-                    a.description,
-                    a.owner,
-                    ...a.aliases.map((x) => x.address),
-                  ].join(" "),
-                ),
-              )}
+              rows={mailboxes}
+              grouping={{ groupOf: mailboxDomain, groups: mailboxGroups }}
               getRowId={(a) => a.id}
               toolbar={controls("mailbox", !enabled.length)}
               emptyMessage="No mailboxes found"

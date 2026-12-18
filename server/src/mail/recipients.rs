@@ -190,7 +190,29 @@ pub(crate) fn suggestions(session: &links::Session, body: &Value) -> Result<Resp
     let hosted = (engine::enabled() && sender.remote.is_none() && sender.protocol == "imap")
         .then(engine::store)
         .transpose()?;
-    Ok(Json(history(&db, &sender.owner, &sender.email, hosted.as_ref())?).into_response())
+    let book = storage::account(&session.primary.owner)?;
+    let mut people = book
+        .prepare(
+            "SELECT json_extract(data,'$.email'),json_extract(data,'$.name') FROM organizer
+         WHERE account=?1 AND kind='contact' AND json_extract(data,'$.email')<>''
+         UNION SELECT json_extract(f.value,'$.value'),json_extract(o.data,'$.name')
+         FROM organizer o, json_each(o.data,'$.fields') f
+         WHERE o.account=?1 AND o.kind='contact' AND json_extract(f.value,'$.kind')='email'
+         ORDER BY 2 COLLATE NOCASE",
+        )?
+        .query_map([&session.primary.owner], |r| {
+            let value: String = r.get(0)?;
+            let name: String = r.get(1)?;
+            Ok(Contact {
+                label: format!("{name} <{value}>"),
+                value,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    people.extend(history(&db, &sender.owner, &sender.email, hosted.as_ref())?);
+    let mut seen = HashSet::new();
+    people.retain(|p| seen.insert(p.value.to_lowercase()));
+    Ok(Json(people).into_response())
 }
 
 #[cfg(test)]

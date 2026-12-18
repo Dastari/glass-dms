@@ -1,3 +1,4 @@
+import { Checkbox } from "glass-ux/checkbox";
 import { Segmented } from "glass-ux/segmented";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -18,6 +19,9 @@ type Source = {
   last: number | null;
   error: boolean;
   queued: boolean;
+  state?: string;
+  total?: number;
+  copied?: number;
 };
 export function Sources({
   email,
@@ -29,6 +33,9 @@ export function Sources({
   const target = mailboxProtocol
     ? { mailboxEmail: email, mailboxProtocol }
     : {};
+  const [batch, setBatch] = useState<string[]>([]);
+  const [mode, setMode] = useState("sync"),
+    [choices, setChoices] = useState<string[]>([]);
   const [host, setHost] = useState(""),
     [protocol, setProtocol] = useState("imap"),
     [remote, setRemote] = useState("INBOX"),
@@ -45,7 +52,14 @@ export function Sources({
         action: "list",
       }),
     refetchInterval: (q) =>
-      q.state.data?.entries.some((s) => s.queued) ? 4000 : 30000,
+      q.state.data?.entries.some(
+        (s) =>
+          s.state === "running" ||
+          s.state === "queued" ||
+          (!s.state && s.queued),
+      )
+        ? 4000
+        : 30000,
   });
   const hosts = sources.data?.hosts || [];
   const selected = host || hosts[0];
@@ -64,12 +78,32 @@ export function Sources({
     setBusy(true);
     setError("");
     try {
+      if (action === "discover") {
+        const list = await api<{ name: string; role: string }[]>("sources", {
+          ...target,
+          action,
+          host: selected,
+          username,
+          secret,
+        });
+        setChoices(list.map((f) => f.name));
+        setBatch([]);
+        return;
+      }
       await api(
         "sources",
         action === "add"
           ? {
               ...target,
               action,
+              once: mode === "once",
+              folders:
+                mode === "once" &&
+                protocol === "imap" &&
+                choices.length &&
+                batch.length
+                  ? batch
+                  : undefined,
               protocol,
               host: selected,
               remote: protocol === "imap" ? remote : "",
@@ -80,6 +114,8 @@ export function Sources({
           : { ...target, action, id },
       );
       setSecret("");
+      setBatch([]);
+      setChoices([]);
       await sources.refetch();
     } catch (e) {
       setError((e as Error).message);
@@ -95,10 +131,25 @@ export function Sources({
         void change("add");
       }}
     >
-      <strong>Retrieve mail from another server</strong>
+      <strong>Copy mail from another server</strong>
+      <Segmented
+        block
+        aria-label="Import mode"
+        value={mode}
+        onValueChange={setMode}
+        options={[
+          { value: "sync", label: "Ongoing retrieval" },
+          { value: "once", label: "One-time import" },
+        ]}
+      />
       <small>
-        Copy new messages into {email} every five minutes, even while signed
-        out. Read status and deletions stay separate after the first copy.
+        {mode === "once"
+          ? "Copy selected folders into " +
+            email +
+            " without moving or deleting the originals. Jobs continue when you close Glass Mail. Use the same source and folder to update credentials."
+          : "Copy new messages into " +
+            email +
+            " every five minutes, even while signed out."}
       </small>
       {sources.data?.entries.map((s) => (
         <div key={s.id} className="linked-entry">
@@ -108,30 +159,74 @@ export function Sources({
             {s.remote ? "IMAP · " + s.remote : "POP3 inbox"} → {s.local}
             <br />
             <small>
-              {s.queued
-                ? "Queued"
-                : s.error
-                  ? "Retrieval failed. Check the credentials and quota."
-                  : s.last
-                    ? "Last synced " + new Date(s.last * 1000).toLocaleString()
-                    : "Waiting"}
+              {s.state ? (
+                <>
+                  {s.copied} {s.total != null ? "of " + s.total : ""} copied ·{" "}
+                  {
+                    (
+                      {
+                        running: "Importing",
+                        queued: "Queued",
+                        retry:
+                          "Retrying in up to 10 minutes. Check source access and storage.",
+                        paused: "Paused",
+                        complete: "Complete",
+                        changed:
+                          "Stopped. Source folder identifiers changed. Review copied mail before starting over.",
+                      } as Record<string, string>
+                    )[s.state]
+                  }
+                  {s.total != null && s.total > 0 && (
+                    <progress max={s.total} value={s.copied} />
+                  )}
+                </>
+              ) : s.queued ? (
+                "Queued"
+              ) : s.error ? (
+                "Retrieval failed. Check the credentials and quota."
+              ) : s.last ? (
+                "Last synced " + new Date(s.last * 1000).toLocaleString()
+              ) : (
+                "Waiting"
+              )}
             </small>
           </div>
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={busy || s.queued}
-            onClick={() => void change("sync", s.id)}
-          >
-            Sync now
-          </Button>
+          {s.state ? (
+            !["complete", "changed"].includes(s.state) && (
+              <Button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  void change(
+                    ["paused", "retry"].includes(s.state!) ? "resume" : "pause",
+                    s.id,
+                  )
+                }
+              >
+                {s.state === "paused"
+                  ? "Resume"
+                  : s.state === "retry"
+                    ? "Retry"
+                    : "Pause"}
+              </Button>
+            )
+          ) : (
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={busy || s.queued}
+              onClick={() => void change("sync", s.id)}
+            >
+              Sync now
+            </Button>
+          )}
           <Button
             type="button"
             variant="ghost"
             disabled={busy}
             onClick={() => void change("remove", s.id)}
           >
-            Stop
+            {s.state ? "Remove" : "Stop"}
           </Button>
         </div>
       ))}
@@ -160,13 +255,19 @@ export function Sources({
             <Select
               options={hosts.map((value) => ({ value, label: value }))}
               value={selected}
-              onValueChange={(v) => setHost(v || "")}
+              onValueChange={(v) => {
+                setChoices([]);
+                setHost(v || "");
+              }}
             />
           </Field>
           <Field label="Source username">
             <Input
               value={username}
-              onChange={(e) => setUsername(e.target.value)}
+              onChange={(e) => {
+                setChoices([]);
+                setUsername(e.target.value);
+              }}
               required
             />
           </Field>
@@ -178,23 +279,88 @@ export function Sources({
             />
           </Field>
           {protocol === "imap" && (
-            <Field label="Source folder">
+            <>
+              <Button
+                type="button"
+                disabled={busy || !secret || !username}
+                onClick={() => void change("discover")}
+              >
+                Find folders
+              </Button>
+              {mode === "once" && !!choices.length && (
+                <>
+                  <small>
+                    Choose several folders to keep their names and map standard
+                    folders automatically. Leave unchecked for a single custom
+                    destination.
+                  </small>
+                  <div
+                    style={{
+                      display: "grid",
+                      gap: 8,
+                      maxHeight: "12rem",
+                      overflowY: "auto",
+                    }}
+                  >
+                    {choices.map((f) => (
+                      <Checkbox
+                        key={f}
+                        checked={batch.includes(f)}
+                        onCheckedChange={(v) =>
+                          setBatch(
+                            v ? [...batch, f] : batch.filter((n) => n !== f),
+                          )
+                        }
+                      >
+                        {f}
+                      </Checkbox>
+                    ))}
+                  </div>
+                </>
+              )}
+              {!(mode === "once" && choices.length && batch.length) && (
+                <Field label="Source folder">
+                  {choices.length ? (
+                    <Select
+                      options={choices.map((value) => ({
+                        value,
+                        label: value,
+                      }))}
+                      value={remote}
+                      onValueChange={(v) => {
+                        if (v) {
+                          setRemote(v);
+                          if (mode === "once") setLocal(v);
+                        }
+                      }}
+                    />
+                  ) : (
+                    <Input
+                      value={remote}
+                      onChange={(e) => setRemote(e.target.value)}
+                      required
+                    />
+                  )}
+                </Field>
+              )}
+            </>
+          )}
+          {!(
+            mode === "once" &&
+            protocol === "imap" &&
+            choices.length &&
+            batch.length
+          ) && (
+            <Field label="Local folder">
               <Input
-                value={remote}
-                onChange={(e) => setRemote(e.target.value)}
+                value={local}
+                onChange={(e) => setLocal(e.target.value)}
                 required
               />
             </Field>
           )}
-          <Field label="Local folder">
-            <Input
-              value={local}
-              onChange={(e) => setLocal(e.target.value)}
-              required
-            />
-          </Field>
           <Button type="submit" disabled={busy}>
-            Start retrieval
+            {mode === "once" ? "Start import" : "Start retrieval"}
           </Button>
         </>
       ) : (

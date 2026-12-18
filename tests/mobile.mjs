@@ -77,7 +77,7 @@ try {
 
   await snap("reset");
   await button("Mailboxes").tap();
-  await button("Settings").click();
+  await button("User settings").click();
   await button("Customize swipes").click();
   const full = page.getByRole("switch", { name: "Full swipe" });
   const saved = () =>
@@ -96,7 +96,7 @@ try {
     await swipe(140, (await row.boundingBox()).y + 45, 90);
   } finally {
     await button("Mailboxes").tap();
-    await button("Settings").click();
+    await button("User settings").click();
     await button("Customize swipes").click();
     await Promise.all([saved(), button("Restore default swipes").click()]);
     await page.reload();

@@ -50,7 +50,46 @@ pub(super) fn save(db: &Connection, owner: &str, input: &Value) -> Result<Value>
         signature.chars().count() <= 4096 && !signature.contains('\0'),
         "profile"
     );
-    let value = json!({"displayName":name.trim(), "replyTo":reply.trim(), "signature":signature.replace("\r\n","\n").replace('\r',"\n")});
+    let mut value = json!({"displayName":name.trim(), "replyTo":reply.trim(), "signature":signature.replace("\r\n","\n").replace('\r',"\n")});
+    let previous = preferences(db, owner)?;
+    if let Some(card) = previous.get("myCard") {
+        value["myCard"] = card.clone();
+    }
+    store_profile(db, owner, value)
+}
+
+fn save_card(db: &Connection, owner: &str, input: &Value) -> Result<Value> {
+    let mut value = preferences(db, owner)?;
+    let source = &input["card"];
+    let name = field(source, "name").trim();
+    ensure!(
+        !name.is_empty() && name.chars().count() <= 128 && !name.chars().any(char::is_control),
+        "profile"
+    );
+    ensure!(
+        organizer::valid_fields(&source["fields"]) && source["fields"].to_string().len() < 32768,
+        "profile"
+    );
+    let mut card = json!({"fields":source["fields"]});
+    for key in ["company", "notes"] {
+        let text = field(source, key);
+        ensure!(text.len() <= 8192, "profile");
+        card[key] = json!(text);
+    }
+    if !field(source, "photo").is_empty() {
+        let (photo, face) = face::photo(field(source, "photo")).context("invalid photo")?;
+        card["photo"] = json!(photo);
+        if source["sharePhoto"] == true {
+            card["sharePhoto"] = json!(true);
+            card["face"] = json!(face);
+        }
+    }
+    value["displayName"] = json!(name);
+    value["myCard"] = card;
+    store_profile(db, owner, value)
+}
+
+fn store_profile(db: &Connection, owner: &str, value: Value) -> Result<Value> {
     if value == defaults() {
         db.execute("DELETE FROM mailbox_preferences WHERE account=?", [owner])?;
     } else {
@@ -161,7 +200,7 @@ pub fn handle(user: &User, primary: &str, input: &Value, files: Vec<Upload>) -> 
     if !engine::enabled() {
         return Ok(error(403, "Hosted mailbox required."));
     }
-    if user.remote.is_some() && field(input, "action") != "save" {
+    if user.remote.is_some() && !matches!(field(input, "action"), "save" | "my-card") {
         return Ok(error(403, "Hosted mailbox required."));
     }
     if user.remote.is_none() && engine::verify_account(&user.email, &user.password).is_err() {
@@ -189,7 +228,19 @@ pub fn handle(user: &User, primary: &str, input: &Value, files: Vec<Upload>) -> 
                 "value":name
             })).collect()))
         }
-        "save" if files.is_empty() => save(&storage::account(&user.owner)?, &user.owner, input),
+        "save" | "my-card" if files.is_empty() => {
+            let mut db = storage::account(&user.owner)?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let result = if field(input, "action") == "save" {
+                save(&tx, &user.owner, input)
+            } else {
+                save_card(&tx, &user.owner, input)
+            };
+            if result.is_ok() {
+                tx.commit()?;
+            }
+            result
+        }
         "import" => import(
             &mut engine::store()?,
             &user.email,
@@ -201,6 +252,7 @@ pub fn handle(user: &User, primary: &str, input: &Value, files: Vec<Upload>) -> 
     Ok(match result {
         Ok(value) => Json(value).into_response(),
         Err(e) => match e.to_string().as_str() {
+            "invalid photo" => error(400, "Use a cropped 96 pixel PNG for your photo."),
             "invalid logo" => error(
                 400,
                 "Choose a square, static PNG, 16–128 pixels and up to 64 KiB.",
@@ -312,6 +364,65 @@ mod tests {
             name: "invoice.eml".into(),
             bytes: EMAIL.to_vec(),
         }
+    }
+    #[test]
+    fn my_card_only_shares_an_opted_in_face() -> Result<()> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let db = open_db(":memory:")?;
+        db.execute_batch(include_str!("schema.sql"))?;
+        let mut png = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut png, 96, 96);
+            encoder.set_color(png::ColorType::Rgb);
+            encoder
+                .write_header()?
+                .write_image_data(&vec![120; 96 * 96 * 3])?;
+        }
+        let sender = User {
+            owner: A.into(),
+            email: A.into(),
+            identity: String::new(),
+            password: String::new(),
+            protocol: "imap".into(),
+            remote: None,
+            expires: std::time::Instant::now(),
+        };
+        let mut input = json!({"card":{"name":"Alice","notes":"Private note","fields":[],"photo":STANDARD.encode(png)}});
+        let wire = |draft| -> Result<String> {
+            let (raw, _, _) = mime::compose(
+                &sender,
+                A,
+                &db,
+                &db,
+                &json!({"To":B,"body":"Hello","sendAs":"alias@glass.test"}),
+                vec![],
+                draft,
+            )?;
+            Ok(String::from_utf8(raw)?)
+        };
+        save_card(&db, A, &input)?;
+        assert!(!wire(false)?.contains("Face:"));
+        input["card"]["sharePhoto"] = json!(true);
+        let profile = save_card(&db, A, &input)?;
+        assert!(preferences(&db, B)?["myCard"].is_null());
+        let sent = wire(false)?;
+        assert!(!sent.contains("Private note"));
+        let parsed = mail_parser::MessageParser::default()
+            .parse(sent.as_bytes())
+            .unwrap();
+        let value = parsed
+            .header("Face")
+            .unwrap()
+            .as_text()
+            .unwrap()
+            .split_whitespace()
+            .collect::<String>();
+        assert_eq!(value, field(&profile["myCard"], "face"));
+        assert!(!wire(true)?.contains("Face:"));
+        input["card"]["photo"] = json!("");
+        save_card(&db, A, &input)?;
+        assert!(!wire(false)?.contains("Face:"));
+        Ok(())
     }
     #[test]
     fn profiles_are_sealed_and_bound_to_the_mailbox() -> Result<()> {

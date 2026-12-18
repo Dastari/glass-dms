@@ -41,7 +41,7 @@ IMAP supports folder management, subscriptions, search, flags, MIME section down
 
 ## Retrieve external mail
 
-Sign in with your Glass Mail email address and password. A hosted primary mailbox opens automatically. A sign-in without a primary mailbox opens a chooser with your linked mailboxes and setup options. To add another later, select **User settings → Linked mailboxes → Add mailbox**.
+Sign in with your Glass Mail email address and password. A hosted primary mailbox opens automatically. A sign-in without a primary mailbox opens a chooser with your linked mailboxes and setup options. The gear at the top of the folder drawer opens **User settings**. Administrators can open **Server administration** from the account avatar menu. To add another mailbox, right-click empty space in the folder list or select **User settings → Linked mailboxes → Add mailbox**.
 
 Open a mailbox row or choose **Configure** to edit its sender details and view connection information without switching inboxes. Each row identifies both the email address and the protocol. Hosted mailboxes also offer mail retrieval and import/export. Use **Reconnect** to update a linked mailbox’s credentials. The row menu lets you switch to the mailbox or unlink it. Unlinking keeps mail on the provider’s server. The primary mailbox cannot be unlinked.
 
@@ -64,6 +64,36 @@ Save the corresponding client ID and secret in **Mailbox OAuth**. The form store
 To collect mail in a hosted folder instead of switching to the provider’s mailbox, use scheduled retrieval. Add trusted source hosts in **Server administration → Server settings**. IMAP defaults to port 993 and POP3 to port 995. Both use implicit TLS and require a trusted certificate for the source hostname. A host with a custom port can be listed as `host:port` for scheduled retrieval. Open **Account menu → Mailbox settings → Mail retrieval**. Choose IMAP or POP3, select the source host, supply credentials and choose a local destination. IMAP also requires a source folder. Add another mapping for each additional folder. Use INBOX as the destination to receive mail in the normal inbox on all devices.
 
 The background IMAP client opens the source folder read-only and retrieves full messages with BODY.PEEK. It copies initial flags and dates and keeps local messages after the source goes offline. IMAP tracks UIDVALIDITY and UID. POP3 retrieval requires UIDL and copies the source inbox without deleting the originals. Both clients check every five minutes, work in batches of 100 and retry failures after ten minutes. Upstream flag changes and deletions do not propagate. A UIDVALIDITY change or removing and re-adding a mapping can cause duplicate copies. Re-entering credentials for an existing mapping preserves its history. Source credentials are encrypted with a separate 32-byte key. Protect that key independently of the mail database.
+
+### Importing a mailbox once
+
+In a hosted mailbox, open **Mailbox settings → Mail retrieval → One-time import**. Use an approved server as described above. For IMAP, use **Find folders** to select multiple folders or choose one custom destination. Selecting multiple folders maps recognised special roles to the hosted equivalents. Avoid selecting an aggregate folder such as Gmail All Mail alongside individual labels unless you want copies in each. For POP3, choose a single destination for the source inbox. No source mail is removed.
+
+Each source folder has a persistent job. Progress is recorded in the same transaction as each message. **Pause** stops new writes, **Resume** continues from the saved identifiers and **Retry** retries a failure immediately. Unattended failures retry after ten minutes. Re-enter the same server, username, source folder and destination to replace a password. Completed jobs erase their saved credentials. If the IMAP server changes UIDVALIDITY the job stops for review. Removing a job also removes its checkpoints, so starting over can duplicate mail.
+
+### Special folders
+
+In **Mailbox settings → Special folders** for a linked IMAP account, choose the folders used for Sent, Drafts, Archive, Junk and Trash. Automatic uses the server's advertised roles and recognises common Gmail paths. Select a different folder for each role and choose **Save folders**. Reset with **Use automatic folders** and save again. This leaves existing messages where they are. Providers that file sent copies themselves still control those copies.
+
+### Calendar and contacts
+
+Open **Contacts → My Card → Edit** in the local directory to set the current mailbox’s display name, contact details and cropped photo. Changes to the name also appear in Sender details. My Card is private to that sender profile and stays out of bulk exports and CardDAV. Choose Share on the card to review its contact details in a draft.
+
+Photo sharing is off by default. Turn on **Send my photo** to include a compact 48 × 48 PNG in the [Face header](https://quimby.gnus.org/circus/face/) of messages composed in Glass Mail, including messages from aliases. Recipient apps decide whether to display it. Photo sharing does not change the sender logos you see on incoming mail.
+
+Use the calendar and address book buttons above the mailbox list. Entries belong to your sign-in account and are available from its linked mailboxes. Contacts appear in recipient suggestions. You can also start a message from a contact or share one entry as an attachment. Sharing opens a draft for review.
+
+Switch between Day, Week, Month and Agenda. Choose an empty slot to create an event or open an existing event to edit its details and color. Events use local wall-clock time and can be all-day or timed. Choose **Repeat** and set the interval in **Every**. For a fortnightly meeting, choose **Weekly**, set **Every** to 2 and select Wednesday. For the second Wednesday of each month, choose **Monthly → Second → Wednesday**. Monthly rules also include the last weekday of a given kind and the last calendar day. A month without the selected date is skipped. The optional end date includes that day.
+
+Open the occurrence you want in the calendar. After editing, choose **Only this event** to leave the rest unchanged or **This and future events** to start a new schedule on that occurrence. Delete offers the same choices. To change the whole series, start with its first occurrence. An individually changed event becomes a separate entry and stays independent of later changes to the series. Search covers all dates.
+
+For your own devices, enable **CalDAV** or **CardDAV** in **User settings → App passwords**. For a provider account, open **Mailbox settings → Calendars and contacts**, find collections and connect the ones you want. Use the collection picker in Calendar or Contacts to choose where changes are saved.
+
+In Contacts, use **Add email**, **Add phone** or **Add address** for each additional value. Choose a label such as Home, Work or Mobile. The first email and number supply the quick actions. Select any other email or phone number on the card to use it directly. Saved Glass Mail contact emails appear in recipient suggestions.
+
+Enter a **Group** on a contact to create a list. Select a list to filter the directory. Open a card to email, call, message, share or edit the contact. Calling and messaging require compatible apps on your device.
+
+Open the **…** menu and use **Import ICS** or **Import vCard** for files up to 4 MB and 2,000 entries. Matching identifiers update existing entries. Export writes the supported fields. Keep original files if they contain additional contact details, custom time zones, alarms or attendees. Imports support the repeat options above and excluded dates. Calendars using other patterns or embedded occurrence overrides may be skipped. For device sync or a remote provider, see [CalDAV and CardDAV setup](docs/mail-clients.md#calendar-and-contacts).
 
 ### Switching mailboxes
 
@@ -89,11 +119,13 @@ Open the account menu in the mail header.
 
 | Section | Scope | Controls |
 | --- | --- | --- |
-| Server administration | All hosted accounts, administrators only | Users and mailboxes, admin grants, domains, aliases, quotas, DNS, DKIM, delivery, queue, migration, provider credentials and approved hosts |
+| Server administration | All hosted accounts, administrators only | Hosted mailboxes, admin grants, domains, aliases, quotas, DNS, DKIM, delivery, queue, migration, provider credentials and approved hosts |
 | User settings | Primary sign-in, across linked mailboxes | Appearance, linked accounts, password changes, import and export shortcut |
 | Mailbox settings | Currently selected mailbox | Display name, Reply-To, signature, connection details, scheduled retrieval, EML and mbox import and mbox export |
 
-To create a login for an existing email address, open **Server administration → Sign-in access → New sign-in**. Set a separate Glass Mail password and choose the hosted domains the user may create mailboxes under. Removing a domain grant stops sending and receiving for associated hosted mailboxes while preserving access to earlier messages. For a user who needs a hosted primary mailbox at sign-in, use **Users and mailboxes → New user** instead.
+A primary mailbox appears in both lists because its address also serves as a login. **Users and access** controls sign-in and domain permissions. **Hosted mailboxes** groups stored mail by address domain. Expand a domain to manage delivery, aliases and storage.
+
+To create a login for an existing email address, open **Server administration → Users and access → New sign-in**. Set a separate Glass Mail password and choose the hosted domains the user may create mailboxes under. Removing a domain grant stops sending and receiving for associated hosted mailboxes while preserving access to earlier messages. For a user who needs a hosted primary mailbox at sign-in, use **Hosted mailboxes → New mailbox** instead.
 
 Right-click a sign-in or mailbox row or open its ellipsis menu to **Disable**, **Enable** or **Delete** it. Disable retains stored mail. Delete permanently removes local data and requires typing the complete address. External provider data stays at the provider. Remove owned mailboxes before deleting their owner. You cannot disable or delete your own account or an administrator. Revoke another administrator’s role before managing that account.
 
@@ -166,15 +198,17 @@ Press **?** or open **Keyboard shortcuts** in the account menu for the full list
 
 ### Aliases and forwarding
 
-Open **Mailbox settings → Aliases and forwarding** on a hosted mailbox you own. An alias is another receiving address for the same mailbox. It does not create a login or grant send-as access. Only enabled domains assigned to your account are available. Removing a domain grant stops delivery through aliases on that domain.
+Open **Mailbox settings → Aliases and forwarding** on a hosted mailbox you own. An alias shares the mailbox’s inbox and Sent folder. Choose it from **From** when composing. For SMTP submission, authenticate with the mailbox credentials and set both the envelope sender and From header to the same active alias. An alias has no separate login. Enter a name and choose a domain, or paste a full authorised address. Choose **All authorised domains** to add the same name on every currently enabled domain assigned to you. Review the addresses before adding them. If any address is unavailable, none are added. Future domain grants do not automatically create aliases. Removing a domain grant stops sending and delivery through aliases on that domain.
 
-Forwarding redirects new messages and mail to your aliases to one other active hosted mailbox you own. Only the destination receives a copy. Existing messages stay where they are. Choose **This mailbox (forwarding off)** and save to restore local delivery. Loops, chains and external destinations are blocked. Administrators can set a local redirect between different owners in **Users and mailboxes**. If a destination is disabled, incoming delivery is rejected until the redirect is changed or the destination reactivated.
+Forwarding redirects new messages and mail to your aliases to one other active hosted mailbox you own. Only the destination receives a copy. Existing messages stay where they are. Choose **This mailbox (forwarding off)** and save to restore local delivery. Loops, chains and external destinations are blocked. Administrators can set a local redirect between different owners in **Hosted mailboxes**. If a destination is disabled, incoming delivery is rejected until the redirect is changed or the destination reactivated.
 
 To resolve an explicit address or alias without sending mail, run `/app/glass-dms --check-recipient user@example.com` inside the webmail container. This checks the local routing database only. Upstream providers may have separate forwarding settings.
 
 ### Browser notifications and mobile refresh
 
 In **Settings → Account**, turn on **Browser notifications** and allow notifications on this device. Alerts can display the sender and subject on your lock screen. With only this switch enabled, the open app checks the latest 50 messages in the active Inbox about every 30 seconds.
+
+The tab icon and installed app badge show unread Inbox messages across enabled mailboxes. The tab caps the displayed number at 99+. Linked accounts use the last synced count. On iPhone, add Glass Mail to the Home Screen and allow notifications and badges. When closed, the app refreshes the count on a push notification. Reading messages elsewhere or filtering an alert can leave the icon unchanged until the next push or app refresh.
 
 Turn on **Background notifications** for alerts from **all connected mailboxes**, even with the tab or installed app closed. On iPhone or iPad, [add Glass Mail to the Home Screen](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/) and open it from there first. Use HTTPS or localhost. Click an alert to open the corresponding Inbox. Your browser and operating system control notification delivery and may delay or silence it.
 
@@ -200,7 +234,7 @@ On a touch device, scroll to the top of the message list and pull down until **R
 **Settings → Appearance → Dark mode for email** adapts HTML mail to the dark theme by default. Use the sun or moon beside Details to switch colours for a single message. The style is confined to the reading pane. It never changes the stored message or quoted content in a reply or forward.
 
 
-**Cleanup** above Settings moves classified Inbox messages to Junk. Spam and Phishing are selected by default. Use the chevron to choose categories for this mailbox in this browser. Right-click a custom folder and choose **Cleanup** to apply the same rules there. Cleanup checks all pages, ignores search filters and leaves unclassified messages alone. It uses saved results without contacting an AI provider. Use **Process** first to classify new messages.
+**Cleanup** at the bottom of the folder drawer moves classified Inbox messages to Junk. Spam and Phishing are selected by default. Use the chevron to choose categories for this mailbox in this browser. Right-click a custom folder and choose **Cleanup** to apply the same rules there. Cleanup checks all pages, ignores search filters and leaves unclassified messages alone. It uses saved results without contacting an AI provider. Use **Process** first to classify new messages.
 
 Open **Appearance** from the palette button on the sign-in page or in the mail header, or from the account menu. Native accounts sync appearance across sessions. Background images remain on the device, scoped to the primary account. Choose Flat or Glass, light, dark or device mode, palette, custom colours, background, material, density, motion, size, shape and fonts. The default uses the Apple system font when available and an optically sized, locally served Inter fallback. The isolated HTML message frame preserves sender formatting on a light canvas.
 
@@ -224,7 +258,7 @@ Use **Sort messages** to order a folder by arrival (newest or oldest first), sen
 
 The composer heading and browser tab follow the subject as you type. Replies open above the quote with space for your response.
 
-**Settings → Account → Undo Send** holds composed mail for 10 seconds by default. Choose Off, 5, 10, 20 or 30 seconds. Choose **Unsend** in the toast or press Ctrl/Command+Z outside an editor to cancel the latest pending message. The server saves the draft first. The delay runs in this tab, so keep it open until submission finishes. A suspended tab can delay sending. Leaving before submission leaves a draft. Once submission begins, Unsend cannot recall the message. Reactions have their own confirmation setting.
+**Settings → Account → Undo Send** holds composed mail for 10 seconds by default. Choose Off, 5, 10, 20 or 30 seconds. Choose **Unsend** in the toast or press Ctrl/Command+Z outside an editor to cancel the latest pending message. The server saves the draft first. During the delay, open **Outbox** in the composing mailbox to see the recipient, subject and scheduled time. Use **Send now** to skip the remaining delay. The server holds an encrypted job linked to your session and continues when the tab closes. Signing out cancels waiting jobs and leaves their drafts. A restart resumes waiting jobs. If the server cannot confirm a submission, check Sent before trying again. Dismiss the warning in Outbox to clear it. After submission, the sending mailbox’s **Outbox** tracks messages still in the Glass DMS delivery queue, including submissions from other mail clients and aliases. Select a message to read it and check each remaining recipient. An administrator can review held deliveries under **Queue**. A message disappears after the last pending delivery clears. Linked providers control their own queue after accepting the message. Glass Mail does not expose their private retry state. Once submission begins, Unsend cannot recall the message. Reactions have their own confirmation setting.
 
 **Settings → Account → Confirm before sending reactions** defaults to on across your mailboxes. Review the emoji, recipient and subject before choosing **Send reaction**. Turn it off for immediate sending.
 

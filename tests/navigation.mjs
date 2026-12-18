@@ -22,9 +22,13 @@ try {
   await page.locator(".nav-empty").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Add mailbox" }).waitFor();
   await page.keyboard.press("Escape");
-  const add = await button("Add mailbox").boundingBox(),
-    cleanup = await button("Cleanup").boundingBox();
-  assert.ok(add.y < cleanup.y && cleanup.y - add.y < 70);
+  const drawer = page.locator(".mail-nav");
+  assert.equal(await button("Add mailbox").count(), 0);
+  assert.equal(await button("Administration").count(), 0);
+  await drawer.locator("footer").getByRole("button", { name: "Cleanup", exact: true }).waitFor();
+  await drawer.locator(".nav-tools").getByRole("button", { name: "User settings" }).click();
+  await page.getByText("Primary account", { exact: true }).waitFor();
+  await button("Done").click();
   await button("Expand " + username).click();
   await inbox.waitFor();
   await page.locator(".current-mailbox").hover();

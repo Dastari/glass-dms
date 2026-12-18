@@ -539,6 +539,7 @@ try {
     .locator(".reaction-confirm")
     .filter({ hasText: username })
     .waitFor();
+  await page.locator(".fa-alert-icon .lucide-send").waitFor();
   await page.keyboard.press("Escape");
   await page.getByRole("dialog").waitFor({ state: "detached" });
   await page.setViewportSize({ width: 1800, height: 900 });
@@ -554,11 +555,6 @@ try {
   await page.setViewportSize(originalSize);
   await page.getByRole("button", { name: "Reply", exact: true }).click();
   const composer = page.locator(".reader.compose");
-  await composer
-    .frameLocator(".compose-editor iframe")
-    .locator("blockquote")
-    .filter({ hasText: "Hello from Glass Mail" })
-    .waitFor();
   await composer
     .locator(".fa-chip")
     .filter({ hasText: username })
@@ -583,10 +579,12 @@ try {
     "Top reply",
     JSON.stringify(paras.slice(0, 3)),
   );
-  assert.ok(
-    paras.findIndex((p) => p.includes("wrote:")) >= 2,
-    JSON.stringify(paras.slice(0, 3)),
-  );
+  assert.ok(paras.findIndex((p) => p.includes("wrote:")) >= 2);
+  await composer
+    .frameLocator(".compose-editor iframe")
+    .locator("blockquote")
+    .filter({ hasText: "Hello from Glass Mail" })
+    .waitFor();
   const cc = page.getByLabel("Cc", { exact: true });
   const bcc = page.getByLabel("Bcc", { exact: true });
   assert.equal(await bcc.count(), 0);
@@ -698,14 +696,16 @@ try {
   await tab("Connection details").click();
   await page.getByText("Mail apps and iPhone").waitFor();
   await tab("Mail retrieval").click();
-  await page.getByText("Retrieve mail from another server").waitFor();
+  await page.getByText("Copy mail from another server").waitFor();
   await tab("Import and export").click();
   await dialog.getByRole("button", { name: "Import into folder" }).waitFor();
   await done();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "Back to messages" }).click();
   await page.getByRole("button", { name: "Mailboxes", exact: true }).click();
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("button", { name: "User settings", exact: true })
+    .click();
   await dialog.getByText("Primary account", { exact: true }).waitFor();
   await done();
   await account.click();

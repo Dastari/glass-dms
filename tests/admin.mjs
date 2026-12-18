@@ -24,11 +24,11 @@ try {
   await title("Sign in");
   await page.getByLabel("Password", { exact: true }).fill(secret);
   await button("Sign in").click();
-  await button("Administration").waitFor();
+  await button("User settings").waitFor();
   await title("Inbox");
   const footer = page.locator(".mail-nav footer");
-  assert.equal((await footer.innerText()).trim(), "Settings");
-  await footer.getByRole("button", { name: "Settings", exact: true }).click();
+  assert.equal((await footer.innerText()).trim(), "Cleanup");
+  await page.getByRole("button", { name: "User settings", exact: true }).click();
   await page.getByText("Primary account", { exact: true }).waitFor();
   await title("Account");
   await tab("App passwords").click();
@@ -71,7 +71,8 @@ try {
   assert.ok(
     (await page.locator(".mail-nav").boundingBox()).width > panes[0].width + 20,
   );
-  await button("Administration").click();
+  await button("Account menu").click();
+  await page.getByRole("menuitem", { name: "Server administration" }).click();
   await page.waitForURL("**/admin");
   await page.reload();
   await tab("Domains").click();
@@ -80,8 +81,8 @@ try {
   await page.getByLabel("Domain name", { exact: true }).fill("example.test");
   await button("Cancel").click();
   await title("Domains");
-  await tab("Users and mailboxes").click();
-  await button("New user").click();
+  await tab("Hosted mailboxes").click();
+  await button("New mailbox").click();
   await page.getByLabel("Mailbox name", { exact: true }).fill("test");
   await button("Cancel").click();
   await tab("Import").click();
@@ -143,7 +144,7 @@ try {
   await page.getByRole("menuitem", { name: "Server administration" }).click();
   await button("Back to Mail").click();
   await button("Mailboxes").click();
-  await button("Settings").click();
+  await button("User settings").click();
   await page.getByText("Primary account", { exact: true }).waitFor();
   await button("Done").click();
   await button("Account menu").click();

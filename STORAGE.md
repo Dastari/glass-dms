@@ -8,7 +8,7 @@ Glass Mail uses SQLCipher 4 in both Rust database clients. Every database requir
 | --- | --- |
 | `mail.sqlite` | Hosted mail, IMAP UID and folder state, POP snapshots, account directory, queue, DKIM, retrieval jobs and FTS5 search |
 | `cache.sqlite` | Account-to-store registry, signed session records and revocation state |
-| `accounts/<uuid>.sqlite` | One per account identity. Drafts, attachments, cached mail, POP downloads, analysis, preferences and linked credentials |
+| `accounts/<uuid>.sqlite` | One per account identity. Drafts, attachments, cached mail, POP downloads, analysis, preferences, linked credentials, local calendar and contacts, the DAV change journal and encrypted remote DAV credentials |
 | `sqlcipher-v1` | Initialization marker. Existing installations refuse to recreate missing stores |
 | `pre-split-v1/` | Encrypted snapshots of converted plaintext files from the first upgrade |
 

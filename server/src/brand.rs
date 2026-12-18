@@ -3,7 +3,7 @@
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 
-fn raster(raw: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn raster(raw: &[u8]) -> Result<Vec<u8>> {
     ensure!(raw.len() <= 65536);
     let mut decoder = png::Decoder::new(std::io::Cursor::new(raw));
     decoder.set_limits(png::Limits { bytes: 1024 * 1024 });
