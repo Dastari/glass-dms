@@ -14,6 +14,51 @@ const button = (name) => page.getByRole("button", { name, exact: true });
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
 const desktop = { width: 1480, height: 980 };
+async function surfaces(inOrganizer) {
+  const results = {};
+  const pairs = [
+    [".mail-canvas", ".mail-canvas"],
+    [".mail-window > .mail-top", ".organizer .mail-top"],
+    [".workspace .mail-nav", ".organizer .book-nav"],
+    [".workspace .fa-pane-surface", ".organizer-panel"],
+  ];
+  const original = await page.evaluate(() => {
+    const { style, mode } = document.documentElement.dataset;
+    return { style, mode };
+  });
+  const setTheme = (theme) =>
+    page.evaluate((values) => {
+      const { dataset } = document.documentElement;
+      for (const key of ["mode", "style"]) {
+        if (values[key]) dataset[key] = values[key];
+        else delete dataset[key];
+      }
+    }, theme);
+  try {
+    for (const style of ["glass", "flat"]) {
+      for (const mode of ["dark", "light"]) {
+        await setTheme({ style, mode });
+        results[style + "-" + mode] = await page.evaluate(
+          (selectors) => {
+            const surface = (selector) => {
+              const css = getComputedStyle(document.querySelector(selector));
+              return [
+                css.backgroundColor,
+                css.backgroundImage,
+                css.backdropFilter,
+              ].join("|");
+            };
+            return selectors.map(surface);
+          },
+          pairs.map((pair) => pair[inOrganizer ? 1 : 0]),
+        );
+      }
+    }
+  } finally {
+    await setTheme(original);
+  }
+  return results;
+}
 async function checkLayout(kind, mobile = false) {
   await page.setViewportSize(mobile ? { width: 375, height: 812 } : desktop);
   await page.waitForTimeout(400);
@@ -21,11 +66,29 @@ async function checkLayout(kind, mobile = false) {
     await page.screenshot({
       path: "/tmp/book-" + kind + (mobile ? "-mobile" : "") + ".png",
     });
+  if (mobile) {
+    const bar = await page.locator(".book-bottom").boundingBox();
+    assert.ok(bar.y + bar.height >= 810);
+    assert.equal(await page.locator(".book-nav").count(), 0);
+  }
+  if (kind === "event") {
+    assert.ok(
+      await page.locator(".fa-sch-month-grid").evaluate((el) => {
+        const frame = el.getBoundingClientRect();
+        const main = el.closest(".book-main").getBoundingClientRect();
+        return (
+          getComputedStyle(el).borderWidth === "0px" &&
+          frame.left === main.left &&
+          frame.right === main.right
+        );
+      }),
+    );
+  }
   const box = await page.locator(".organizer").boundingBox();
   assert.equal(box.width, mobile ? 375 : desktop.width);
   assert.ok(
     await page
-      .locator(".book-tools")
+      .locator(mobile ? ".book-bottom" : ".book-tools")
       .evaluate((el) => el.scrollWidth <= el.clientWidth),
   );
 }
@@ -55,14 +118,77 @@ try {
       .evaluate((el) => el.href.startsWith("data:")),
     count > 0,
   );
+  for (const path of ["mail", "calendar", "contacts"]) {
+    const result = await page.request.get("http://localhost:8890/" + path);
+    assert.equal(result.status(), 200);
+    assert.match(result.headers()["content-type"], /text\/html/);
+  }
+  const mailSurfaces = await surfaces(false);
   for (const kind of ["event", "contact"]) {
     const name = "Sandbox " + kind + Date.now();
     await button(kind === "event" ? "Calendar" : "Contacts").click();
+    const title = kind === "event" ? "Calendar" : "Contacts";
+    assert.equal(
+      await page.locator(".organizer .brand").innerText(),
+      "Glass " + title,
+    );
+    const path = "/" + title.toLowerCase();
+    assert.equal(new URL(page.url()).pathname, path);
+    assert.equal(await page.locator("main.organizer").count(), 1);
+    assert.equal(await page.locator(".mail-window").count(), 0);
+    await page.goBack();
+    await page.locator(".mail-window").waitFor();
+    await page.goForward();
+    await page.locator("main.organizer").waitFor();
+    assert.equal(new URL(page.url()).pathname, path);
+    await button("Hide sidebar").click();
+    await page.locator(".book-nav").waitFor({ state: "hidden" });
+    await button("Show sidebar").click();
+    await button(title + " settings").click();
+    await page
+      .getByText(
+        kind === "event" ? "CalDAV calendars" : "CardDAV address books",
+      )
+      .waitFor();
+    const settings = page.getByRole("dialog", { name: "User settings" });
+    await settings.waitFor();
+    await page.waitForTimeout(350);
+    assert.deepEqual(await page.locator("main.organizer").boundingBox(), {
+      x: 0,
+      y: 0,
+      ...desktop,
+    });
+    await settings
+      .getByText(kind === "event" ? "Contacts" : "Calendar", { exact: true })
+      .click();
+    await settings
+      .getByText(
+        kind === "event" ? "CardDAV address books" : "CalDAV calendars",
+      )
+      .waitFor();
+    await settings.getByText("Account", { exact: true }).click();
+    await settings.getByText("Primary account").waitFor();
+    await button("Done").click();
     await button("New " + kind).click();
     const dlg = page.getByRole("dialog").last();
     await dlg
       .getByLabel(kind === "event" ? "Title" : "Name", { exact: true })
       .fill(name);
+    await page.evaluate(() => history.back());
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Cancel" })
+      .click();
+    await page.waitForURL("**" + path);
+    assert.equal(
+      await dlg
+        .getByLabel(kind === "event" ? "Title" : "Name", { exact: true })
+        .inputValue(),
+      name,
+    );
+    if (kind === "event") {
+      await dlg.getByRole("checkbox", { name: "All day" }).click();
+    }
     if (kind === "contact") {
       await dlg.getByLabel("Email", { exact: true }).fill("friend@glass.test");
       await button("Add email").click();
@@ -77,6 +203,7 @@ try {
       .first();
     await entry.waitFor();
     await checkLayout(kind);
+    assert.deepEqual(await surfaces(true), mailSurfaces, kind);
     if (kind === "event") {
       for (const view of ["Day", "Week", "Agenda", "Month"]) {
         await page
@@ -90,8 +217,24 @@ try {
           .first()
           .waitFor();
       }
+      const upcoming = page
+        .locator(".upcoming button")
+        .filter({ hasText: name });
+      await upcoming.getByText("All-day").waitFor();
+      await upcoming.click();
+      assert.equal(
+        await dlg.getByLabel("Title", { exact: true }).inputValue(),
+        name,
+      );
+      await button("Cancel").click();
     }
     await checkLayout(kind, true);
+    if (kind === "event") {
+      assert.equal(await button("Upcoming").count(), 0);
+      await button("Calendar options").click();
+      await page.getByRole("menuitem", { name: "Calendar settings" }).click();
+      await button("Done").click();
+    }
     if (kind === "contact") {
       await button("Contacts").click();
       await button("Lists").click();
@@ -111,9 +254,9 @@ try {
       assert.ok(people.some((p) => p.value === "work@glass.test"));
     }
     await page.setViewportSize(desktop);
-    await button("Done").click();
     await page.reload();
-    await button(kind === "event" ? "Calendar" : "Contacts").click();
+    await page.locator("main.organizer").waitFor();
+    assert.equal(new URL(page.url()).pathname, path);
     await entry.click();
     if (kind === "contact") await button("Edit").click();
     await button("Delete").click();
@@ -122,7 +265,9 @@ try {
       .getByRole("button", { name: "Delete" })
       .click();
     await entry.waitFor({ state: "hidden" });
-    await button("Done").click();
+    await button("Mail").click();
+    await page.waitForURL("**/mail");
+    await page.locator(".mail-window").waitFor();
   }
   const title = "Weekly " + Date.now();
   await button("Calendar").click();

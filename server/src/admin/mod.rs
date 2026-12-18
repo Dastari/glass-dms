@@ -3,8 +3,8 @@ mod routes;
 use super::*;
 use reqwest::blocking::Client;
 pub(crate) use routes::mail_routes;
-mod cloudflare;
 mod delivery;
+mod dns;
 mod domains;
 mod import;
 
@@ -133,6 +133,10 @@ pub fn handle(app: &App, u: &User, d: Value, files: Vec<Upload>) -> Response {
                 "settings key" => (
                     503,
                     "Check the server encryption key before accessing these settings.",
+                ),
+                "godaddy" => (
+                    502,
+                    "Check your GoDaddy personal access token, domain and DNS permissions. Preview again before retrying. Some records may already have been created.",
                 ),
                 "cloudflare" => (
                     502,

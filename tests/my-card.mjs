@@ -45,7 +45,7 @@ try {
   assert.ok(profile.myCard.sharePhoto);
   assert.ok(Buffer.from(profile.myCard.face, "base64").length <= 725);
   await page.reload();
-  await button("Contacts").click();
+  assert.equal(new URL(page.url()).pathname, "/contacts");
   await mine.getByText("Personal Profile").waitFor();
   await mine.locator("img").evaluate((el) => el.decode());
   await mine.click();

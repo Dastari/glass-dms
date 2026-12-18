@@ -272,11 +272,10 @@ pub fn apply(app: &App, u: &User, d: &Value, files: Vec<Upload>) -> Result<Value
                 &config::open(format!("dkim/{name}").as_bytes(), &key)?,
                 engine::outbound::uses_relay(&db, &name)?,
             )?;
-            return cloudflare::configure(d, &name, hosting).map_err(|e| {
-                match e.to_string().as_str() {
-                    "dns changed" | "sender missing" => e,
-                    _ => anyhow::anyhow!("cloudflare"),
-                }
+            return dns::configure(d, &name, hosting).map_err(|e| match e.to_string().as_str() {
+                "dns changed" | "sender missing" => e,
+                _ if field(d, "provider") == "godaddy" => anyhow::anyhow!("godaddy"),
+                _ => anyhow::anyhow!("cloudflare"),
             });
         }
         "activity" => return crate::activity::dashboard(&db, d),

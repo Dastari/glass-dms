@@ -1,11 +1,11 @@
 import { OutboxMessage, OutboxRows, queueKey } from "./Outbox";
-import { CalendarDays, ContactRound, SendHorizontal } from "lucide-react";
+import { SendHorizontal } from "lucide-react";
 import { useBadge } from "./useBadge";
 import { SwipeRow, usePhone, usePhoneViewport, useSwipe } from "./MobileMail";
 import { ChevronLeft, ChevronUp } from "lucide-react";
 import { PullRefresh } from "./PullRefresh";
 import { useInboxNotifications, useNotificationInbox } from "./Notifications";
-import { useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate, useBlocker } from "@tanstack/react-router";
 import { usePrepareUpdate } from "./pwa";
 import { useUndoSend } from "./useUndoSend";
 import { ReactionBar, ReactionPicker, useReactions } from "./Reactions";
@@ -31,7 +31,7 @@ import { DragDropProvider, DropZone, useDraggable } from "glass-ux/drag-drop";
 import { Checkbox } from "glass-ux/checkbox";
 import { ListChecks, CheckCircle2, Circle, X } from "lucide-react";
 import type { ComponentProps } from "react";
-import { MailLogo } from "./MailLogo";
+import { AppBar, DrawerTools, IconButton } from "./AppChrome";
 import { lazy, Suspense, useRef } from "react";
 import { ContextMenu } from "glass-ux/context-menu";
 import {
@@ -543,29 +543,6 @@ const roleOrder = [
 const Organizer = lazy(() => import("./Organizer"));
 const OUTBOX = "\u0000outbox";
 const LOCAL = "\u0000drafts";
-function IconButton({
-  name,
-  onClick,
-  children,
-  disabled,
-}: {
-  name: string;
-  onClick: () => void;
-  children: ReactNode;
-  disabled?: boolean;
-}) {
-  return (
-    <Button
-      className="icon"
-      variant="ghost"
-      size="sm"
-      aria-label={name}
-      disabled={disabled}
-      onClick={onClick}
-      icon={children}
-    />
-  );
-}
 function stamp(t: number, full = false) {
   if (!t) return "";
   const date = new Date(t * 1000);
@@ -599,6 +576,24 @@ export function Workspace({
     void processMail(scope);
   }
   const routeTo = useNavigate();
+  const tool = useLocation({
+    select: ({ pathname }) =>
+      pathname === "/calendar"
+        ? "event"
+        : pathname === "/contacts"
+          ? "contact"
+          : undefined,
+  });
+  function switchApp(next?: "contact" | "event") {
+    void routeTo({
+      to:
+        next === "event"
+          ? "/calendar"
+          : next === "contact"
+            ? "/contacts"
+            : "/mail",
+    });
+  }
   const [settings, setSettings] = useState<SettingsPage>(),
     [folderError, setFolderError] = useState(""),
     [info, setInfo] = useState<{
@@ -639,10 +634,10 @@ export function Workspace({
   const compose = () =>
     void navigate(() => {
       setNav(false);
+      if (tool) switchApp();
       setDraft(newDraft());
     });
-  const openAdmin = async () => {
-    if (draft && !(await dismissRef.current?.())) return;
+  const openAdmin = () => {
     setNav(false);
     void routeTo({ to: "/admin" });
   };
@@ -719,7 +714,7 @@ export function Workspace({
     view,
     sort,
     smart,
-    folder !== LOCAL && !isOutbox,
+    !tool && folder !== LOCAL && !isOutbox,
     isDrafts ? page : null,
   );
   const { list } = windowList;
@@ -740,16 +735,16 @@ export function Workspace({
   useEffect(() => {
     if (folder === LOCAL && draftFolder) setFolder(draftFolder.name);
   }, [folder, draftFolder]);
-  const [tool, setTool] = useState<"contact" | "event">();
   const [queueSelection, setQueueSelection] = useState("");
   const delayed = useUndoSend(
     session.identity,
     isOutbox,
     session.sendDelay ?? 10,
     (saved) => {
-      if (!draft && !navigating.current) setDraft(saved);
+      if (!tool && !draft && !navigating.current) setDraft(saved);
       else toast.info("Sending cancelled. Your message is in Drafts.");
     },
+    !tool,
   );
   const outgoingRows = isOutbox
     ? delayed.rows.filter(
@@ -766,6 +761,15 @@ export function Workspace({
     if (!queued) setQueueSelection("");
     else if (phone) reader.current?.focus();
   }, [queued && queueSelection, phone]);
+  useBlocker({
+    disabled: !draft || !!tool,
+    enableBeforeUnload: false,
+    shouldBlockFn: async ({ current, next }) =>
+      current.pathname !== next.pathname && !(await dismissRef.current?.()),
+  });
+  useEffect(() => {
+    setSettings(undefined);
+  }, [tool]);
   usePrepareUpdate(async () => {
     if (busy || navigating.current) {
       toast.info("Finish the current mail action before updating.");
@@ -1214,7 +1218,7 @@ export function Workspace({
         ? "this message"
         : "drafts";
   useEffect(() => {
-    if (!error) return;
+    if (tool || !error) return;
     const id = toast.danger(`Couldn’t load ${failedResource}`, {
       description: /\b502\b/.test(error.message)
         ? "The mail server is temporarily unavailable (502)."
@@ -1235,7 +1239,7 @@ export function Workspace({
       },
     });
     return () => toast.dismiss(id);
-  }, [error, failedResource, qc]);
+  }, [tool, error, failedResource, qc]);
 
   usePhoneViewport(phone);
   const desktopMode =
@@ -1280,22 +1284,26 @@ export function Workspace({
       ? title
       : filters.find((x) => x.value === view)?.label;
   useTabTitle(
-    [
-      draft
-        ? draft["In-Reply-To"]
-          ? "Reply"
-          : draft.Subject.startsWith("Fwd: ")
-            ? "Forward"
-            : "New message"
-        : choosing
-          ? ids.length + " selected"
-          : queued?.subject || selected?.subject,
-      q.trim() && "Search",
-      heading,
-      session.email,
-    ]
-      .filter(Boolean)
-      .join(" – "),
+    tool
+      ? tool === "event"
+        ? "Calendar"
+        : "Contacts"
+      : [
+          draft
+            ? draft["In-Reply-To"]
+              ? "Reply"
+              : draft.Subject.startsWith("Fwd: ")
+                ? "Forward"
+                : "New message"
+            : choosing
+              ? ids.length + " selected"
+              : queued?.subject || selected?.subject,
+          q.trim() && "Search",
+          heading,
+          session.email,
+        ]
+          .filter(Boolean)
+          .join(" – "),
   );
   const selectView = (v: string) => {
     setView(v);
@@ -1336,6 +1344,7 @@ export function Workspace({
     session,
     (mailbox) =>
       void navigate(() => {
+        if (tool) switchApp();
         if (
           mailbox.email !== session.email ||
           mailbox.protocol !== session.protocol
@@ -2107,6 +2116,7 @@ export function Workspace({
     if (jump.open) target.click();
   }, [jump, windowList.loading, windowList.rows]);
   useEffect(() => {
+    if (tool) return;
     function key(e: KeyboardEvent) {
       const el = e.target;
       if (
@@ -2354,19 +2364,11 @@ export function Workspace({
       window.removeEventListener("keydown", key);
     };
   });
-  const settingsShortcut = (
-    <IconButton
-      name="User settings"
-      onClick={() =>
-        void navigate(() => {
-          setNav(false);
-          setSettings("user");
-        })
-      }
-    >
-      <Settings />
-    </IconButton>
-  );
+  const userSettings = () =>
+    void navigate(() => {
+      setNav(false);
+      setSettings("user");
+    });
   const [actionsOpen, setActionsOpen] = useState(false);
   useEffect(() => {
     setActionsOpen(false);
@@ -2424,6 +2426,15 @@ export function Workspace({
       )}
     </>
   );
+  const settingsDialog = settings && (
+    <Suspense fallback={<Spinner label="Opening settings" />}>
+      <PersonalSettings
+        session={session}
+        page={settings}
+        close={() => setSettings(undefined)}
+      />
+    </Suspense>
+  );
   const accountMenu = (
     <Menu.Root>
       <Menu.Trigger
@@ -2443,17 +2454,21 @@ export function Workspace({
       />
       <Menu.Popup align="end">
         <Menu.Item disabled>{session.email}</Menu.Item>
-        <Menu.Item trail="?" onClick={() => setShortcuts(true)}>
-          Keyboard shortcuts
-        </Menu.Item>
-        <Menu.Item
-          icon={<Undo2 />}
-          trail={navigator.platform.includes("Mac") ? "⌘Z" : "Ctrl+Z"}
-          disabled={busy || !history.label}
-          onClick={history.undo}
-        >
-          {history.label ? "Undo " + history.label.toLowerCase() : "Undo"}
-        </Menu.Item>
+        {!tool && (
+          <>
+            <Menu.Item trail="?" onClick={() => setShortcuts(true)}>
+              Keyboard shortcuts
+            </Menu.Item>
+            <Menu.Item
+              icon={<Undo2 />}
+              trail={navigator.platform.includes("Mac") ? "⌘Z" : "Ctrl+Z"}
+              disabled={busy || !history.label}
+              onClick={history.undo}
+            >
+              {history.label ? "Undo " + history.label.toLowerCase() : "Undo"}
+            </Menu.Item>
+          </>
+        )}
         {session.mailboxes
           .filter(
             (m) => m.email !== session.email || m.protocol !== session.protocol,
@@ -2498,32 +2513,64 @@ export function Workspace({
       </Menu.Popup>
     </Menu.Root>
   );
+  if (tool)
+    return (
+      <Suspense fallback={<Spinner label="Opening" />}>
+        <Organizer
+          key={tool}
+          session={session}
+          desktop={desktopMode}
+          phone={phone}
+          account={accountMenu}
+          appearance={() => setSettings("appearance")}
+          settingsDialog={settingsDialog}
+          openSettings={() =>
+            setSettings(tool === "event" ? "calendar" : "contacts")
+          }
+          switchApp={switchApp}
+          kind={tool}
+          write={(email) => {
+            void navigate(() => {
+              switchApp();
+              setNav(false);
+              setDraft({ ...newDraft(), To: email });
+            });
+          }}
+          share={(title, file) => {
+            void navigate(async () => {
+              const d = { ...newDraft(), Subject: title };
+              const form = new FormData();
+              form.append("files", file);
+              await api("drafts", d);
+              await api("draft-files?draft=" + encodeURIComponent(d.id), form);
+              switchApp();
+              setNav(false);
+              setDraft({ ...d, updatedAt: Date.now() });
+            });
+          }}
+        />
+      </Suspense>
+    );
   const contents = {
     nav: (
       <aside className="mail-nav">
-        <div className="nav-tools">
-          <IconButton
-            name={desktopMode ? "Hide sidebar" : "Close mailboxes"}
-            onClick={() => (desktopMode ? setCollapsed(true) : setNav(false))}
-          >
-            {phone ? <ChevronLeft /> : <PanelLeft />}
-          </IconButton>
-          {phone && <strong>Mailboxes</strong>}
-          <div className="top-tools">
-            {phone && (
-              <IconButton name="Compose" onClick={compose}>
-                <SquarePen />
-              </IconButton>
-            )}
-            <IconButton name="Calendar" onClick={() => setTool("event")}>
-              <CalendarDays />
+        <DrawerTools
+          app="mail"
+          desktop={desktopMode}
+          phone={phone}
+          hide={() => (desktopMode ? setCollapsed(true) : setNav(false))}
+          open={(next) => {
+            setNav(false);
+            switchApp(next);
+          }}
+          settings={userSettings}
+        >
+          {phone && (
+            <IconButton name="Compose" onClick={compose}>
+              <SquarePen />
             </IconButton>
-            <IconButton name="Contacts" onClick={() => setTool("contact")}>
-              <ContactRound />
-            </IconButton>
-            {settingsShortcut}
-          </div>
-        </div>
+          )}
+        </DrawerTools>
         <nav aria-label="Mail folders">
           {activeBox && (
             <BoxHeading
@@ -3679,29 +3726,22 @@ export function Workspace({
             </Dialog.Popup>
           </Dialog.Root>
         )}
-        <header className="mail-top">
-          <div className="brand">
-            <MailLogo />
-            <span>
-              Glass <b>Mail</b>
-            </span>
-          </div>
-          <div className="top-tools">
-            {!desktopMode && (
-              <IconButton name="Compose" onClick={compose}>
-                <SquarePen />
-              </IconButton>
-            )}
-            {!phone && (desktopMode ? collapsed : !nav) && settingsShortcut}
-            <IconButton
-              name="Appearance"
-              onClick={() => setSettings("appearance")}
-            >
-              <Palette />
+        <AppBar
+          app="mail"
+          account={!phone && accountMenu}
+          appearance={() => setSettings("appearance")}
+        >
+          {!desktopMode && (
+            <IconButton name="Compose" onClick={compose}>
+              <SquarePen />
             </IconButton>
-            {!phone && accountMenu}
-          </div>
-        </header>
+          )}
+          {!phone && (desktopMode ? collapsed : !nav) && (
+            <IconButton name="User settings" onClick={userSettings}>
+              <Settings />
+            </IconButton>
+          )}
+        </AppBar>
         <main
           className={
             "workspace " +
@@ -4018,46 +4058,7 @@ export function Workspace({
               </Dialog.Popup>
             </Dialog.Root>
           )}
-          {tool && (
-            <Suspense fallback={<Spinner label="Opening" />}>
-              <Organizer
-                session={session}
-                kind={tool}
-                close={() => setTool(undefined)}
-                write={(email) => {
-                  setTool(undefined);
-                  void navigate(() => {
-                    setNav(false);
-                    setDraft({ ...newDraft(), To: email });
-                  });
-                }}
-                share={(title, file) => {
-                  setTool(undefined);
-                  void navigate(async () => {
-                    const d = { ...newDraft(), Subject: title };
-                    const form = new FormData();
-                    form.append("files", file);
-                    await api("drafts", d);
-                    await api(
-                      "draft-files?draft=" + encodeURIComponent(d.id),
-                      form,
-                    );
-                    setNav(false);
-                    setDraft({ ...d, updatedAt: Date.now() });
-                  });
-                }}
-              />
-            </Suspense>
-          )}
-          {settings && (
-            <Suspense fallback={<Spinner label="Opening settings" />}>
-              <PersonalSettings
-                session={session}
-                page={settings}
-                close={() => setSettings(undefined)}
-              />
-            </Suspense>
-          )}
+          {settingsDialog}
         </main>
       </div>
     </DragDropProvider>

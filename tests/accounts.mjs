@@ -11,6 +11,7 @@ const browser = await chromium.launch({ channel: "chromium" });
 const page = await browser.newPage({ viewport: { width: 1440, height: 950 } });
 page.setDefaultTimeout(5000);
 const errors = [];
+let servicesPublished = false;
 page.on("pageerror", (e) => errors.push(e.message));
 const base = "https://mail.example.test/";
 const address = "account@example.test";
@@ -78,7 +79,7 @@ const summary = {
     { ...child, address: "info@second.test", id: "info@second.test" },
   ],
   users: [user],
-  credentials: { CLOUDFLARE_API_TOKEN: true },
+  credentials: { CLOUDFLARE_API_TOKEN: true, GODADDY_PAT: true },
   providers: [],
   keys: [],
   auth: {},
@@ -294,8 +295,35 @@ await page.route("**/*", async (route) => {
           provider: "godaddy",
           nameservers: ["ns1.domaincontrol.com"],
         });
+      if (op.action === "dns-apply") {
+        assert.equal(op.provider, "godaddy");
+        assert.equal(op.scope, "services");
+        assert.equal(op.autodiscoverSrv, true);
+        assert.equal(op.preview.rows.length, 4);
+        servicesPublished = true;
+        return json({ ok: true });
+      }
+      if (op.action === "dns-preview" && op.scope === "services")
+        return json({
+          zone: op.domain,
+          provider: op.provider,
+          rows: Object.entries({
+            imaps: 993,
+            submissions: 465,
+            submission: 587,
+            ...(op.autodiscoverSrv ? { autodiscover: 443 } : {}),
+          }).map(([name, port]) => ({
+            status: servicesPublished ? "present" : "missing",
+            record: {
+              type: "SRV",
+              name: "_" + name + "._tcp." + op.domain,
+              data: { port, priority: 0, weight: 1, target: session.host },
+            },
+          })),
+        });
       if (op.action === "dns-preview")
         return json({
+          provider: op.provider,
           zone: "test",
           rows: [
             {
@@ -871,6 +899,26 @@ try {
   await page.waitForURL("**/admin");
   await page.getByText("Welcome to Glass DMS").waitFor();
   await button("Next").click();
+  await button("Preview GoDaddy changes").click();
+  await page.getByText("Conflict", { exact: true }).waitFor();
+  await page.getByRole("switch", { name: "Mail services only" }).click();
+  await button("Preview GoDaddy changes").click();
+  await page.getByText("0 1 993 mail.example.test").waitFor();
+  await button("Publish 3 missing records").waitFor();
+  await page
+    .getByRole("switch", { name: "Include Outlook Autodiscover SRV" })
+    .click();
+  assert.equal(await button("Publish 3 missing records").count(), 0);
+  await button("Preview GoDaddy changes").click();
+  await button("Publish 4 missing records").click();
+  await button("Publish records").click();
+  await page.getByText("All records are present.").waitFor();
+  assert.equal(servicesPublished, true);
+  await page.getByRole("switch", { name: "Mail services only" }).click();
+  await page
+    .getByRole("combobox", { name: "DNS provider", exact: true })
+    .click();
+  await page.getByRole("option", { name: "Cloudflare", exact: true }).click();
   await button("Preview Cloudflare changes").click();
   await page.getByText("Conflict", { exact: true }).waitFor();
   assert.equal(

@@ -1,4 +1,5 @@
 use super::*;
+mod godaddy;
 
 const API: &str = "https://api.cloudflare.com/client/v4";
 
@@ -40,10 +41,21 @@ fn plan_row(record: Value, existing: &[Value]) -> Value {
                 .to_string()
         };
         match kind {
-            "SRV" => ["priority", "weight", "port", "target"]
-                .iter()
-                .all(|k| r["data"][k] == record["data"][k]),
-            "MX" => r["priority"] == record["priority"] && content(r) == content(&record),
+            "SRV" => {
+                ["priority", "weight", "port"]
+                    .iter()
+                    .all(|k| r["data"][k] == record["data"][k])
+                    && field(&r["data"], "target")
+                        .trim_end_matches('.')
+                        .eq_ignore_ascii_case(
+                            field(&record["data"], "target").trim_end_matches('.'),
+                        )
+            }
+            "MX" => {
+                r["priority"] == record["priority"]
+                    && content(r).eq_ignore_ascii_case(&content(&record))
+            }
+            "CNAME" => content(r).eq_ignore_ascii_case(&content(&record)),
             _ => content(r) == content(&record),
         }
     };
@@ -76,10 +88,58 @@ fn verification(domain: &str, sender: &Value) -> Result<Vec<Value>> {
     Ok(rows)
 }
 
+fn records_for_scope(d: &Value, domain: &str, mut hosting: Vec<Value>) -> Result<Vec<Value>> {
+    match field(d, "scope") {
+        "smtp2go" => return verification(domain, &delivery::sender("smtp-view", domain)?),
+        "services" => hosting.retain(|r| r["type"] == "SRV"),
+        "hosting" => (),
+        _ => bail!("scope"),
+    }
+    if d["autodiscoverSrv"] == true {
+        hosting.push(
+            json!({"type":"SRV","name":format!("_autodiscover._tcp.{domain}"),
+            "data":{"priority":0,"weight":1,"port":443,"target":host()}}),
+        );
+    }
+    Ok(hosting)
+}
+
 pub(super) fn configure(d: &Value, domain: &str, hosting: Vec<Value>) -> Result<Value> {
+    let records = records_for_scope(d, domain, hosting)?;
+    let client = http().timeout(Duration::from_secs(10)).build()?;
+    match field(d, "provider") {
+        "godaddy" => godaddy::configure(&client, d, domain, records),
+        "cloudflare" | "" => cloudflare(&client, d, domain, records),
+        _ => bail!("provider"),
+    }
+}
+
+// Recompute the plan from provider data before applying. Never accept a
+// browser-provided record, zone or target as the source of a DNS write.
+fn finish(
+    d: &Value,
+    provider: &str,
+    zone: &str,
+    plan: Vec<Value>,
+    mut create: impl FnMut(&Value) -> Result<()>,
+) -> Result<Value> {
+    let preview = json!({"provider":provider,"zone":zone,"rows":plan});
+    if field(d, "action") == "dns-apply" {
+        ensure!(
+            d["preview"] == preview && plan.iter().all(|row| row["status"] != "conflict"),
+            "dns changed"
+        );
+        for row in plan.iter().filter(|row| row["status"] == "missing") {
+            create(&row["record"])?;
+        }
+        return Ok(json!({"ok":true}));
+    }
+    Ok(preview)
+}
+
+fn cloudflare(client: &Client, d: &Value, domain: &str, records: Vec<Value>) -> Result<Value> {
     let token = config::get("CLOUDFLARE_API_TOKEN")?;
     ensure!(!token.is_empty(), "cloudflare");
-    let client = http().timeout(Duration::from_secs(10)).build()?;
     let zones = call(
         client
             .get(format!("{API}/zones"))
@@ -93,11 +153,6 @@ pub(super) fn configure(d: &Value, domain: &str, hosting: Vec<Value>) -> Result<
     let id = field(zone, "id");
     ensure!(id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()));
     let url = format!("{API}/zones/{id}/dns_records");
-    let records = match field(d, "scope") {
-        "smtp2go" => verification(domain, &delivery::sender("smtp-view", domain)?)?,
-        "hosting" => hosting,
-        _ => bail!("scope"),
-    };
     let mut plan = vec![];
     let mut names = std::collections::HashMap::new();
     for record in records {
@@ -116,18 +171,10 @@ pub(super) fn configure(d: &Value, domain: &str, hosting: Vec<Value>) -> Result<
         }
         plan.push(plan_row(record, &names[&name]));
     }
-    let preview = json!({"zone":id,"rows":plan});
-    if field(d, "action") == "dns-apply" {
-        ensure!(
-            d["preview"] == preview && plan.iter().all(|row| row["status"] != "conflict"),
-            "dns changed"
-        );
-        for row in plan.iter().filter(|row| row["status"] == "missing") {
-            call(client.post(&url).bearer_auth(&token).json(&row["record"]))?;
-        }
-        return Ok(json!({"ok":true}));
-    }
-    Ok(preview)
+    finish(d, "cloudflare", id, plan, |record| {
+        call(client.post(&url).bearer_auth(&token).json(record))?;
+        Ok(())
+    })
 }
 
 #[test]
@@ -160,4 +207,64 @@ fn preserves_existing_mail_and_verification_records() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn services_do_not_modify_mail_routing() -> Result<()> {
+    let rows = vec![
+        json!({"type":"MX"}),
+        json!({"type":"CNAME"}),
+        json!({"type":"TXT"}),
+        json!({"type":"SRV","name":"_imaps._tcp.example.org"}),
+    ];
+    let mut d = json!({"scope":"services"});
+    assert_eq!(
+        records_for_scope(&d, "example.org", rows.clone())?,
+        rows[3..]
+    );
+    d["autodiscoverSrv"] = json!(true);
+    let result = records_for_scope(&d, "example.org", rows)?;
+    assert_eq!(result.len(), 2);
+    assert_eq!(result[1]["name"], "_autodiscover._tcp.example.org");
+    assert_eq!(result[1]["data"]["port"], 443);
+    Ok(())
+}
+
+#[test]
+fn only_matching_fresh_plans_can_publish_missing_records() -> Result<()> {
+    let plan = vec![
+        json!({"status":"present","record":{"type":"MX"}}),
+        json!({"status":"missing","record":{"type":"SRV"}}),
+    ];
+    for provider in ["godaddy", "cloudflare"] {
+        let preview = finish(
+            &json!({"action":"dns-preview"}),
+            provider,
+            "zone",
+            plan.clone(),
+            |_| panic!(),
+        )?;
+        let apply = json!({"action":"dns-apply","preview":preview});
+        let mut writes = vec![];
+        finish(&apply, provider, "zone", plan.clone(), |row| {
+            writes.push(row.clone());
+            Ok(())
+        })?;
+        assert_eq!(writes, vec![json!({"type":"SRV"})]);
+        assert!(finish(&apply, "other", "zone", plan.clone(), |_| panic!()).is_err());
+        assert!(finish(&apply, provider, "zone", plan[1..].to_vec(), |_| panic!()).is_err());
+        let mut conflict = apply;
+        conflict["preview"]["rows"][0]["status"] = json!("conflict");
+        assert!(
+            finish(
+                &conflict,
+                provider,
+                "zone",
+                conflict["preview"]["rows"].as_array().unwrap().clone(),
+                |_| panic!()
+            )
+            .is_err()
+        );
+    }
+    Ok(())
 }

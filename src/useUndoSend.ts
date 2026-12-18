@@ -23,6 +23,7 @@ export function useUndoSend(
   opened: boolean,
   seconds: number,
   restore: (draft: Draft) => void,
+  shortcutsEnabled: boolean,
 ) {
   const client = useQueryClient();
   const popups = useRef(new Map<string, string>());
@@ -91,6 +92,7 @@ export function useUndoSend(
     }
   }
   useEffect(() => {
+    if (!shortcutsEnabled) return;
     function keydown(e: KeyboardEvent) {
       if (
         e.defaultPrevented ||

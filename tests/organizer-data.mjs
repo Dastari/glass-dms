@@ -8,6 +8,7 @@ import {
   decode,
   occurs,
   calendarEvents,
+  upcomingEvents,
   readCollection,
   writeResource,
 } from "../src/organizerData.ts";
@@ -176,3 +177,46 @@ assert.match(revised, /TEL;TYPE=WORK:tel:12345/i);
 console.log(
   "Advanced calendar rules, occurrence changes and labeled contacts passed",
 );
+
+const daily = {
+  id: "daily",
+  name: "Standup",
+  start: "2026-01-01T09:00",
+  end: "2026-01-01T10:00",
+  repeat: "Daily",
+  exceptions: "2026-01-03",
+};
+const groups = upcomingEvents(
+  [
+    daily,
+    {
+      id: "overnight",
+      name: "Overnight",
+      start: "2026-01-01T23:00",
+      end: "2026-01-02T11:00",
+    },
+    {
+      id: "past",
+      name: "Ended",
+      start: "2026-01-02T08:00",
+      end: "2026-01-02T09:30",
+    },
+    {
+      id: "all",
+      name: "Holiday",
+      allDay: true,
+      start: "2026-01-02T00:00",
+      end: "2026-01-02T00:00",
+    },
+  ],
+  "2026-01-02",
+  "2026-01-02T09:30",
+);
+assert.deepEqual(
+  groups.get("2026-01-02").map((e) => e.title),
+  ["Holiday", "Overnight", "Standup"],
+);
+assert.ok(!groups.has("2026-01-03"));
+assert.equal(groups.get("2026-01-04")[0].occurrence, "2026-01-04");
+assert.equal([...groups.keys()].at(-1), "2026-01-31");
+console.log("Upcoming events, ongoing events and exceptions passed");

@@ -334,6 +334,28 @@ export function calendarEvents(items: Item[], days: string[]) {
     });
   });
 }
+// The drawer follows today independently of the month shown in the grid.
+export function upcomingEvents(items: Item[], start: string, now: string) {
+  const days = Array.from({ length: 30 }, (_, i) => addDays(start, i));
+  const groups = new Map<string, ReturnType<typeof calendarEvents>>();
+  const cutoff = now > start ? now : start + "T00:00";
+  for (const event of calendarEvents(items, days)) {
+    if (event.end <= cutoff) continue;
+    const date = event.occurrence < start ? start : event.occurrence;
+    const group = groups.get(date) ?? [];
+    group.push(event);
+    groups.set(date, group);
+  }
+  for (const group of groups.values())
+    group.sort(
+      (a, b) =>
+        Number(!!b.allDay) - Number(!!a.allDay) ||
+        a.start.localeCompare(b.start) ||
+        a.title.localeCompare(b.title),
+    );
+  return new Map([...groups].sort(([a], [b]) => a.localeCompare(b)));
+}
+
 export function encode(kind: Kind, items: Item[]) {
   const cal = new ICAL.Component("vcalendar");
   cal.updatePropertyWithValue("version", "2.0");

@@ -888,6 +888,19 @@ const dnsProviders = [
   { value: "godaddy", label: "GoDaddy" },
   { value: "cloudflare", label: "Cloudflare" },
 ];
+function useDnsHost(zone: string) {
+  return useQuery({
+    queryKey: ["admin", "dns-detect", zone],
+    enabled: !!zone,
+    staleTime: 300000,
+    retry: false,
+    queryFn: () =>
+      request<{ provider: string | null; nameservers: string[] }>(
+        "dns-detect",
+        { domain: zone },
+      ),
+  });
+}
 function DnsHost({
   zone,
   provider,
@@ -899,17 +912,7 @@ function DnsHost({
   onChange?: (v: string) => void;
   busy?: boolean;
 }) {
-  const lookup = useQuery({
-    queryKey: ["admin", "dns-detect", zone],
-    enabled: !!zone,
-    staleTime: 300000,
-    retry: false,
-    queryFn: () =>
-      request<{ provider: string | null; nameservers: string[] }>(
-        "dns-detect",
-        { domain: zone },
-      ),
-  });
+  const lookup = useDnsHost(zone);
   const match = dnsProviders.find((p) => p.value === lookup.data?.provider);
   return (
     <div>
@@ -1019,8 +1022,8 @@ function DomainServices({
         >
           Cloudflare token
         </a>{" "}
-        with Zone Read and DNS Edit for the relevant zones. DNS &amp; DKIM also
-        uses this Cloudflare token.
+        with Zone Read and DNS Edit for the relevant zones. Domain setup uses
+        these tokens to preview and publish DNS records.
       </Notice>
     </>
   );
@@ -1273,6 +1276,7 @@ function ExternalDelivery({ state, refresh }: NativeProps) {
 }
 
 type DnsPlan = {
+  provider: string;
   zone: string;
   rows: {
     status: "present" | "missing" | "conflict";
@@ -1285,39 +1289,65 @@ type DnsPlan = {
     };
   }[];
 };
-function Cloudflare({
+function DnsSetup({
   domain,
   state,
-  refresh,
   scope = "hosting",
 }: NativeProps & { domain: string; scope?: "hosting" | "smtp2go" }) {
-  const [plan, setPlan] = useState<DnsPlan>(),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
-  const missing = plan?.rows.filter((r) => r.status === "missing").length ?? 0;
-  const conflict = plan?.rows.some((r) => r.status === "conflict");
+  const lookup = useDnsHost(domain);
+  const [selected, setSelected] = useState<string>();
+  const [services, setServices] = useState(false);
+  const [autodiscoverSrv, setAutodiscoverSrv] = useState(false);
+  const provider =
+    selected ??
+    lookup.data?.provider ??
+    (state.credentials?.GODADDY_PAT ? "godaddy" : "cloudflare");
+  const options = dnsProviders.slice(1);
+  const label = options.find((item) => item.value === provider)?.label;
+  const configured =
+    state.credentials?.[
+      provider === "godaddy" ? "GODADDY_PAT" : "CLOUDFLARE_API_TOKEN"
+    ];
+  const [busy, setBusy] = useState(false);
+  const group = scope === "hosting" && services ? "services" : scope;
+  const [plan, setPlan] = useState<DnsPlan>();
+  const [error, setError] = useState("");
+  const active = plan?.provider === provider ? plan : undefined;
+  const missing =
+    active?.rows.filter((r) => r.status === "missing").length ?? 0;
+  const conflict = active?.rows.some((r) => r.status === "conflict");
+  function reset() {
+    setPlan(undefined);
+    setError("");
+  }
   async function run(apply = false) {
     setBusy(true);
     setError("");
+    const params = { domain, provider, scope: group, autodiscoverSrv };
     try {
       if (apply) {
+        if (!active || !missing || conflict || state.sandbox) return;
         if (
           !(await confirm({
             title: "Publish DNS records for " + domain + "?",
             description:
-              scope === "hosting"
-                ? "This includes mail routing records. Publishing MX can redirect incoming mail immediately. Existing records will be preserved."
-                : "Only the listed SMTP2GO CNAME records will be created. Incoming mail routing stays unchanged.",
+              group === "services"
+                ? "Create only the missing SRV records in " +
+                  label +
+                  ". Existing mail routing stays unchanged."
+                : group === "hosting"
+                  ? "Publishing MX can redirect incoming mail immediately. Existing records will be preserved."
+                  : "Only the listed SMTP2GO CNAME records will be created. Incoming mail routing stays unchanged.",
             confirmLabel: "Publish records",
           }))
         )
           return;
-        await request("dns-apply", { domain, scope, preview: plan });
+        await request("dns-apply", { ...params, preview: active });
         toast.success(
-          "Cloudflare accepted the records. Allow time for DNS propagation.",
+          label + " accepted the records. Allow time for DNS propagation.",
         );
       }
-      setPlan(await request<DnsPlan>("dns-preview", { domain, scope }));
+      setPlan(await request<DnsPlan>("dns-preview", params));
     } catch (e) {
       setPlan(undefined);
       setError((e as Error).message);
@@ -1328,30 +1358,86 @@ function Cloudflare({
   return (
     <div className="admin-stack">
       <strong>
-        Cloudflare ·{" "}
-        {scope === "hosting" ? "Mail hosting" : "Sender verification"}
+        {scope === "hosting" ? "Set up my domain" : "Sender verification"}
       </strong>
+      <SettingRow
+        label="DNS provider"
+        description={
+          lookup.data?.provider
+            ? "Detected " +
+              options.find((p) => p.value === lookup.data?.provider)?.label +
+              " for " +
+              domain
+            : "Choose the provider hosting " + domain
+        }
+        control={
+          <Select
+            aria-label="DNS provider"
+            options={options}
+            value={provider}
+            disabled={busy || lookup.isPending}
+            onValueChange={(v) => {
+              if (v) {
+                reset();
+                setSelected(v);
+              }
+            }}
+          />
+        }
+      />
       {scope === "hosting" && (
-        <Notice>
-          Manage your Cloudflare token in Domain services. You can also publish
-          the records manually.
-        </Notice>
+        <>
+          <SettingRow
+            label="Mail services only"
+            description="Publish SRV records without changing MX, SPF, DKIM, DMARC or aliases."
+            control={
+              <Switch
+                aria-label="Mail services only"
+                checked={services}
+                disabled={busy}
+                onCheckedChange={(v) => {
+                  reset();
+                  setServices(v);
+                }}
+              />
+            }
+          />
+          <SettingRow
+            label="Include Outlook Autodiscover SRV"
+            description={
+              "Enable only if https://" +
+              state.host +
+              "/autodiscover/autodiscover.xml works with trusted TLS on port 443."
+            }
+            control={
+              <Switch
+                aria-label="Include Outlook Autodiscover SRV"
+                checked={autodiscoverSrv}
+                disabled={busy}
+                onCheckedChange={(v) => {
+                  reset();
+                  setAutodiscoverSrv(v);
+                }}
+              />
+            }
+          />
+        </>
       )}
-      {!state.credentials?.CLOUDFLARE_API_TOKEN && scope === "smtp2go" && (
+      {!configured && !lookup.isPending && (
         <Notice>
-          Save a Cloudflare token in Domain services to automate verification.
+          Save a {label} token in Domain services to automate DNS setup.
         </Notice>
       )}
       <Button
-        disabled={busy || !state.credentials?.CLOUDFLARE_API_TOKEN}
+        disabled={busy || lookup.isPending || !configured}
         onClick={() => void run()}
       >
-        Preview Cloudflare changes
+        Preview {label} changes
       </Button>
       {error && <Notice tone="danger">{error}</Notice>}
-      {plan && (
+      {active && (
         <>
-          {plan.rows.map(({ record: r, status: s }) => (
+          {active.rows.map(({ record: r, status: s }) => (
             <div key={r.type + r.name}>
               <div className="admin-line">
                 <strong>
@@ -1366,16 +1452,23 @@ function Cloudflare({
                 </Badge>
               </div>
               <div className="admin-zone">
-                {[r.priority, r.content ?? JSON.stringify(r.data)]
-                  .filter((v) => v !== undefined)
-                  .join(" ")}
+                {r.type === "SRV" && r.data
+                  ? [
+                      r.data.priority,
+                      r.data.weight,
+                      r.data.port,
+                      r.data.target,
+                    ].join(" ")
+                  : [r.priority, r.content]
+                      .filter((v) => v !== undefined)
+                      .join(" ")}
               </div>
             </div>
           ))}
           {conflict ? (
             <Notice tone="warning">
-              Review conflicting records in Cloudflare before publishing. Glass
-              DMS won’t replace them.
+              Review conflicting records in {label} before publishing. Glass DMS
+              won’t replace them.
             </Notice>
           ) : missing && state.sandbox ? (
             <Notice>DNS publication is disabled in the sandbox.</Notice>
@@ -1488,7 +1581,12 @@ function Onboarding({
               </Notice>
               <Records text={domain.zone} />
               <Connectivity domain={name} host={state.host} />
-              <Cloudflare domain={name} state={state} refresh={refresh} />
+              <DnsSetup
+                key={name}
+                domain={name}
+                state={state}
+                refresh={refresh}
+              />
             </div>
           ),
         },
@@ -1669,7 +1767,7 @@ function Delivery({
             )}
           </div>
           {sender.records.length > 0 && (
-            <Cloudflare
+            <DnsSetup
               key={domain}
               scope="smtp2go"
               domain={domain}
@@ -2770,7 +2868,7 @@ export default function Admin({
                   </Notice>
                   <Records text={selected.zone || ""} />
                   {selected.enabled && (
-                    <Cloudflare
+                    <DnsSetup
                       key={selected.name}
                       domain={selected.name}
                       state={state}

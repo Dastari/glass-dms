@@ -67,7 +67,7 @@ export function useMailWindow(
     if (probe) resize.observe(probe);
     measure(el);
     return () => resize.disconnect();
-  }, [windowed, measure, folder, q, view, sort, generation]);
+  }, [enabled, windowed, measure, folder, q, view, sort, generation]);
   const start = windowed
     ? Math.min(position.start, Math.ceil(total / batch) - 1)
     : 0;

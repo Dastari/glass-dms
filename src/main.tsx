@@ -13,7 +13,6 @@ import {
   createRoute,
   createRouter,
   RouterProvider,
-  Outlet,
 } from "@tanstack/react-router";
 import {
   onlineManager,
@@ -286,20 +285,12 @@ function Screen({ session }: { session: UseQueryResult<Session> }) {
     </main>
   );
 }
-const root = createRootRoute({ component: Outlet });
-const home = createRoute({
-  getParentRoute: () => root,
-  path: "/",
-  component: App,
-});
-const adminRoute = createRoute({
-  getParentRoute: () => root,
-  path: "/admin",
-  component: App,
-});
-const router = createRouter({
-  routeTree: root.addChildren([home, adminRoute]),
-});
+// Keep the session and pending sends alive across app navigation.
+const root = createRootRoute({ component: App });
+const routes = (
+  ["/", "/mail", "/calendar", "/contacts", "/admin"] as const
+).map((path) => createRoute({ getParentRoute: () => root, path }));
+const router = createRouter({ routeTree: root.addChildren(routes) });
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={client}>
     <RouterProvider router={router} />

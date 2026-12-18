@@ -91,8 +91,22 @@ try {
   await row("Inbox").click();
   await page.getByText("Draft test error").waitFor();
   assert.equal(await subject.inputValue(), token + " updated");
+  const calendar = page.getByRole("button", { name: "Calendar", exact: true });
+  const failed = page.waitForResponse(
+    (r) => r.url().endsWith("/api/drafts") && r.status() === 500,
+  );
+  await calendar.click();
+  await failed;
+  assert.equal(new URL(page.url()).pathname, "/");
+  assert.equal(await subject.inputValue(), token + " updated");
   await page.unroute("**/api/drafts", failSave);
   await subject.fill(token + " final");
+  await calendar.click();
+  await page.waitForURL("**/calendar");
+  await page.locator("main.organizer").waitFor();
+  await page.goBack();
+  await row("Inbox").waitFor();
+  assert.equal(await subject.count(), 0);
   await row("Inbox").click();
   await dismiss.waitFor({ state: "hidden" });
   await page.getByRole("heading", { name: "Inbox", exact: true }).waitFor();

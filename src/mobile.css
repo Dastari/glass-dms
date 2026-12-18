@@ -5,7 +5,7 @@
   --mail-left: env(safe-area-inset-left, 0px);
   --mail-right: env(safe-area-inset-right, 0px);
 }
-.mail-window {
+:is(.mail-window, .organizer) {
   padding: var(--mail-top) var(--mail-right) var(--mail-bottom) var(--mail-left);
 }
 @media (display-mode: standalone) {
@@ -20,7 +20,7 @@
 }
 @media (max-width: 700px),
   (max-width: 980px) and (pointer: coarse) and (max-height: 500px) {
-  .mail-window {
+  :is(.mail-window, .organizer) {
     padding-top: calc(var(--mail-top) + 5px);
     overflow: hidden;
   }
@@ -66,11 +66,13 @@
   .phone-nav > span {
     flex: 1;
   }
+  .organizer .people header > button,
+  .organizer .fa-sch-nav,
   .phone-nav > button,
   .phone-pill,
   .phone-reader-tools > button,
-  .list .search-line > button,
-  .list .search > :first-child,
+  :is(.list, .book-main) .search-line > button,
+  :is(.list, .book-main) .search > :first-child,
   .compose > header > button {
     background: color-mix(in srgb, var(--fg) 7%, var(--glass-fill-card));
     border: 1px solid var(--line);
@@ -82,7 +84,7 @@
   .phone-nav button,
   .phone-reader-tools button,
   .mail-nav .nav-tools button,
-  .list .search-line > button,
+  :is(.list, .book-main) .search-line > button,
   .compose > header > button,
   .list-actions button {
     min-width: 44px;
@@ -102,7 +104,10 @@
   .phone-pill button {
     border-radius: 100%;
   }
-  .mail-window :is(.phone-nav, .phone-reader-tools, .search-line) button svg {
+  :is(.mail-window, .organizer)
+    :is(.phone-nav, .phone-reader-tools, .search-line)
+    button
+    svg {
     width: 23px;
     height: 23px;
   }
@@ -114,18 +119,75 @@
     font-weight: 700;
     letter-spacing: -0.045em;
   }
-  .list .search-line,
+  :is(.list, .book-main) .search-line,
   .phone-reader-tools {
     order: 10;
     padding: 8px 16px;
     flex: none;
     gap: 10px;
   }
-  .list .search > :first-child {
+  :is(.list, .book-main) .search > :first-child {
     min-height: 44px;
   }
-  .list .search input {
+  :is(.list, .book-main) .search input {
     font-size: 17px;
+  }
+  .organizer .book-main {
+    position: relative;
+  }
+  .organizer .phone-edge {
+    width: 10px;
+  }
+  .organizer .book-bottom > .book-options {
+    order: -1;
+  }
+  .organizer .book-bottom > button {
+    width: 44px;
+    padding: 0;
+  }
+  .organizer .dav-collection {
+    order: 0;
+    max-width: none;
+    padding: 4px 16px;
+  }
+  .organizer .fa-sch-head {
+    padding: 8px 16px;
+  }
+  .organizer .fa-sch-title,
+  .organizer .directory header strong {
+    font-size: clamp(1.4rem, 6.5vw, 2rem);
+    font-weight: 700;
+    letter-spacing: -0.04em;
+    line-height: 1.2;
+  }
+  .organizer .fa-sch-nav {
+    gap: 0;
+  }
+  .organizer .fa-sch-nav > button {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    border-radius: 999px;
+  }
+  .organizer .fa-sch-nav > button:active {
+    background: var(--fill-hover);
+  }
+  .organizer:has(.people[data-pane="detail"]) > .phone-nav {
+    display: none;
+  }
+  .organizer .people header {
+    flex: none;
+    padding: 4px 16px;
+  }
+  .organizer .fa-sch-nav button,
+  .organizer .people header button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .organizer .person-card article {
+    margin: 0;
+    box-shadow: none;
+    border-radius: var(--radius-tile) var(--radius-tile) 0 0;
   }
   .list .rows {
     padding-inline: 0;
@@ -279,7 +341,7 @@
     padding: calc(var(--mail-top) + 68px) calc(var(--mail-right) + 16px)
       calc(var(--mail-bottom) + 16px) calc(var(--mail-left) + 16px);
   }
-  .mail-window {
+  :is(.mail-window, .organizer) {
     height: var(--phone-height, 100dvh);
     top: var(--phone-offset, 0px);
   }
@@ -418,6 +480,12 @@
     padding: 4px 12px;
   }
   @media (max-height: 500px) {
+    .organizer .fa-sch-month {
+      overflow-y: auto;
+    }
+    .organizer .fa-sch-day-list {
+      flex: none;
+    }
     .list .list-heading {
       padding-block: 0;
     }
@@ -425,7 +493,7 @@
       font-size: 1.25rem;
     }
     .phone-nav,
-    .list .search-line,
+    :is(.list, .book-main) .search-line,
     .phone-reader-tools {
       padding-block: 2px;
     }

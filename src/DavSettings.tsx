@@ -27,13 +27,15 @@ export function useDavSources() {
 export function DavSettings({
   email,
   protocol,
+  only,
 }: {
   email: string;
   protocol: string;
+  only?: Kind;
 }) {
   const sources = useDavSources(),
     client = useQueryClient();
-  const [kind, setKind] = useState<Kind>("event"),
+  const [kind, setKind] = useState<Kind>(only ?? "event"),
     [url, setUrl] = useState(""),
     [username, setName] = useState(email),
     [password, setPassword] = useState(""),
@@ -97,9 +99,20 @@ export function DavSettings({
   }
   return (
     <div style={{ display: "grid", gap: 16 }}>
-      <strong>Connected collections</strong>
+      <strong>
+        {only === "event"
+          ? "CalDAV calendars"
+          : only === "contact"
+            ? "CardDAV address books"
+            : "Connected collections"}
+      </strong>
       {sources.data
-        ?.filter((s) => s.email === email && s.protocol === protocol)
+        ?.filter(
+          (s) =>
+            s.email === email &&
+            s.protocol === protocol &&
+            (!only || s.kind === only),
+        )
         .map((s) => (
           <SettingRow
             key={s.id}
@@ -120,19 +133,21 @@ export function DavSettings({
         Choose the connected collection in Calendar or Contacts. Edits go
         directly to the provider. Your Glass Mail entries stay separate.
       </Notice>
-      <Field label="Service">
-        <Select
-          value={kind}
-          options={[
-            { label: "Calendar · CalDAV", value: "event" },
-            { label: "Contacts · CardDAV", value: "contact" },
-          ]}
-          onValueChange={(v) => {
-            setKind(v === "contact" ? "contact" : "event");
-            reset();
-          }}
-        />
-      </Field>
+      {!only && (
+        <Field label="Service">
+          <Select
+            value={kind}
+            options={[
+              { label: "Calendar · CalDAV", value: "event" },
+              { label: "Contacts · CardDAV", value: "contact" },
+            ]}
+            onValueChange={(v) => {
+              setKind(v === "contact" ? "contact" : "event");
+              reset();
+            }}
+          />
+        </Field>
+      )}
       <Field
         label="Server or collection URL"
         hint="Use the approved HTTPS address supplied by your provider."

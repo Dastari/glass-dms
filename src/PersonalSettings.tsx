@@ -264,7 +264,8 @@ function PasswordChange({ email }: { email: string }) {
   );
 }
 
-export type SettingsPage = "user" | "appearance" | "mailbox" | "mailboxes";
+export type SettingsPage =
+  "calendar" | "contacts" | "user" | "appearance" | "mailbox" | "mailboxes";
 
 export default function PersonalSettings({
   session,
@@ -286,6 +287,28 @@ export default function PersonalSettings({
     await flush();
     close();
   };
+  function davSection(kind: "event" | "contact"): SettingsSection {
+    const calendar = kind === "event";
+    return {
+      value: calendar ? "calendar" : "contacts",
+      label: calendar ? "Calendar" : "Contacts",
+      icon: calendar ? <CalendarDays /> : <Contact />,
+      content: (
+        <div className="linked-mail">
+          <FactList
+            variant="rows"
+            facts={[{ label: "Active mailbox", value: session.email }]}
+          />
+          <DavSettings
+            key={kind}
+            only={kind}
+            email={session.email}
+            protocol={session.protocol}
+          />
+        </div>
+      ),
+    };
+  }
   const transfer: SettingsSection = {
     value: "transfer",
     label: "Import and export",
@@ -361,6 +384,8 @@ export default function PersonalSettings({
           icon: <Mailbox />,
           content: <Mailboxes session={session} />,
         },
+        davSection("event"),
+        davSection("contact"),
         {
           value: "appearance",
           label: "Appearance",

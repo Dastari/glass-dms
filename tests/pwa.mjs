@@ -61,6 +61,11 @@ try {
   await page.reload();
   await page.getByText(/Offline. Reconnect/).waitFor();
   assert.equal(await row.count(), 0);
+  for (const path of ["calendar", "contacts", "mail"]) {
+    await page.goto("http://localhost:8890/" + path);
+    await page.getByText(/Offline. Reconnect/).waitFor();
+    assert.equal(await page.locator(".organizer, .mail-window").count(), 0);
+  }
   await page.context().setOffline(false);
   await row.waitFor();
   await page.evaluate(() =>

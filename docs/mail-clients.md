@@ -30,6 +30,16 @@ After restoring an older backup, review and revoke restored devices before recon
 
 Each sign-in account shares a single local calendar and address book across its mailboxes. A device with a DAV permission can read, change and delete entries in that entire local collection. External collections stay with their provider. Connect your device directly to the provider for those.
 
+### Calendar and Contacts navigation
+
+Mail opens by default at `/` and is also available at `/mail`. Open Calendar or Contacts from the sidebar, or bookmark `/calendar` and `/contacts`. Back and Forward switch between visited apps.
+
+The gear opens **User settings** on the current app’s tab. Use **Calendar** to manage CalDAV calendars and **Contacts** to manage CardDAV address books for the active mailbox. Switch mailboxes before connecting collections for a different account.
+
+The desktop sidebar lets you switch apps, open the current app’s settings, and browse contact lists or the next 30 days of events. Choose an event to edit that occurrence. The Upcoming list follows today even when you browse another month.
+
+On a phone, use the bottom bar to search, create an entry with **+**, or open **…** for settings and app shortcuts. Choose **Agenda** in Calendar to see events for the selected month. In Contacts, go back from a card to the directory, then open **Lists** to filter by group.
+
 ### Connect Glass Mail to a remote provider
 
 1. An administrator adds the provider’s DAV hostname under **Server settings → Approved import and sync hosts**. For example, enter `dav.example.org:443` to allow just this TLS port. A bare hostname allows the default ports for the supported services. Check that the hostname is trusted before approving it.
@@ -63,11 +73,13 @@ Contacts support repeated `EMAIL`, `TEL` and `ADR` properties. Labels include ho
 
 Open **Mailbox settings → Connection details → Download Apple Mail profile** in Safari, or open `https://autoconfig.example.org/email.mobileconfig` and enter your mailbox address. Review the profile in Settings on iPhone or iPad, or System Settings on Mac. The profile is unsigned. Download it only from your trusted HTTPS site and check the server names before installing it. It contains a single Mail account and no password, root certificate or device management enrolment. Use a device password with both IMAP and SMTP when prompted. [Apple's profile installation guide](https://support.apple.com/en-gb/102400) covers the download time limit and installation steps.
 
+On iPhone, **New Account → IMAP** with editable Incoming and Outgoing Mail Server sections is [manual setup](https://support.apple.com/en-us/102619). The Apple profile is a separate installation flow. It supplies both server names, ports, SSL settings, authentication methods, and full mailbox usernames. The email address becomes the account description. It does not set a personal display name.
+
 If using manual setup, use the exact mail certificate hostname for both servers, the full address in both username fields and the same password in both password fields. Choose IMAP on 993 and authenticated SMTP on 465 with SSL, or 587 with STARTTLS. Decline any offer to connect without SSL. A DNS alias pointing to the right machine still needs its own certificate coverage. Some clients use proprietary discovery or require manual setup even with correct DNS. The XML service offers Internet mail, without Exchange ActiveSync or Microsoft 365.
 
 ### Administrator checklist
 
-For example, with mailbox domain `example.org` and `MAIL_HOST=dms.example.org`, publish these records only for reachable services. Keep the mail hostname on direct A/AAAA records, with a complete trusted TLS chain. Publish AAAA only if IPv6 works. Review the suggested records in Domains.
+For example, with mailbox domain `example.org` and `MAIL_HOST=dms.example.org`, publish these records only for reachable services. Keep the mail hostname on direct A/AAAA records, with a complete trusted TLS chain. Publish AAAA only if IPv6 works. To add only the service records, choose **Domains → DNS & DKIM → Set up my domain → Mail services only** and preview the [provider changes](administration.md#dns-setup-with-godaddy-and-cloudflare).
 
 ```dns
 _imaps._tcp.example.org.       IN SRV 0 1 993 dms.example.org.

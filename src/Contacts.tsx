@@ -15,13 +15,47 @@ import {
 } from "lucide-react";
 import { type Item, channels, contactFields, labels } from "./organizerData";
 
+export function ContactLists({
+  entries,
+  group,
+  setGroup,
+}: {
+  entries: Item[];
+  group: string;
+  setGroup: (value: string) => void;
+}) {
+  const counts = new Map<string, number>();
+  for (const i of entries)
+    if (i.group) counts.set(i.group, (counts.get(i.group) ?? 0) + 1);
+  const groups = [
+    "",
+    ...Array.from(counts.keys()).sort((a, b) => a.localeCompare(b)),
+  ];
+  return (
+    <nav aria-label="Contact lists">
+      <h3>Lists</h3>
+      {groups.map((g) => (
+        <button
+          className="person"
+          key={g}
+          aria-pressed={g === group}
+          onClick={() => setGroup(g)}
+        >
+          {g ? <Users /> : <ContactRound />}
+          <span>{g || "All Contacts"}</span>
+          <small>{g ? counts.get(g) : entries.length}</small>
+        </button>
+      ))}
+    </nav>
+  );
+}
+
 export function Contacts({
   card,
   photo,
   entries,
   matching,
   group,
-  setGroup,
   selected,
   select,
   edit,
@@ -33,7 +67,7 @@ export function Contacts({
   entries: Item[];
   matching: Item[];
   group: string;
-  setGroup: (g: string) => void;
+
   selected?: string;
   select: (id?: string) => void;
   edit: (i: Item) => void;
@@ -41,14 +75,6 @@ export function Contacts({
   share: (i: Item) => void;
 }) {
   const [descending, reverse] = useState(false);
-  const [lists, showLists] = useState(false);
-  const counts = new Map<string, number>();
-  for (const i of entries)
-    if (i.group) counts.set(i.group, (counts.get(i.group) ?? 0) + 1);
-  const groups = [
-    "",
-    ...Array.from(counts.keys()).sort((a, b) => a.localeCompare(b)),
-  ];
   const visible = matching
     .filter((i) => !group || i.group === group)
     .sort(
@@ -67,43 +93,10 @@ export function Contacts({
   return (
     <div
       className="people"
-      data-pane={
-        lists
-          ? "lists"
-          : active && selected === active.id
-            ? "detail"
-            : "directory"
-      }
+      data-pane={active && selected === active.id ? "detail" : "directory"}
     >
-      <aside>
-        <h3>Lists</h3>
-        {groups.map((g) => (
-          <button
-            className="person"
-            key={g}
-            aria-pressed={g === group}
-            onClick={() => {
-              setGroup(g);
-              select();
-              showLists(false);
-            }}
-          >
-            {g ? <Users /> : <ContactRound />}
-            <span>{g || "All Contacts"}</span>
-            <small>{g ? counts.get(g) : entries.length}</small>
-          </button>
-        ))}
-      </aside>
       <section className="directory">
         <header>
-          <Button
-            className="people-back"
-            variant="ghost"
-            icon={<ChevronLeft />}
-            onClick={() => showLists(true)}
-          >
-            Lists
-          </Button>
           <strong>{group || "All Contacts"}</strong>
           <Button
             variant="ghost"

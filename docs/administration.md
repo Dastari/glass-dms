@@ -39,18 +39,19 @@ To change your own password, open **Settings → Password**. This verifies your 
 
 An alias must be unused and on an enabled domain granted to the recipient's owner. Active aliases are available in the mailbox’s From menu. Authenticate as the mailbox and use the alias for both SMTP MAIL FROM and the message From header. Forwarding does not transfer this permission. A redirect requires active source and destination mailboxes. Chains and loops are rejected. A disabled target blocks delivery. Choose **This mailbox** to cancel a redirect. Recheck redirects before deleting accounts. Administrator accounts have additional protections.
 
-## DNS and Cloudflare
+## DNS setup with GoDaddy and Cloudflare
 
 **Domain services** detects the DNS host and manages encrypted GoDaddy and Cloudflare credentials for [automatic mail certificates](certificates.md).
 
 **DNS & DKIM** shows the generated records for manual publication. Make sure the mail host has working address records and trusted TLS. DNS publication does not create a certificate, configure reverse DNS, set up a proxy or open ports.
 
-For optional automation, create a Cloudflare API token limited to the required active zones with **Zone Read** and **DNS Edit**. Save it in **Domain services**. The browser only receives the configured status after saving. The server uses the [zone lookup](https://developers.cloudflare.com/api/zones/methods/list/), [record listing](https://developers.cloudflare.com/api/dns/records/methods/list/) and [record creation](https://developers.cloudflare.com/api/dns/records/methods/create/) APIs. Use an exact zone name. Delegated subdomains managed solely in a parent zone require manual setup.
+Save the relevant token under **Domain services**. The browser only receives its configured status after saving. GoDaddy requires a personal access token allowed to [list and create records](https://developer.godaddy.com/en/docs/api-users/domains/manage/dns) for the zone. Cloudflare requires **Zone Read** and **DNS Edit** for the active zone. Use the exact zone name. For a subdomain managed solely in a parent zone, publish records manually.
 
-- **DNS & DKIM → Preview Cloudflare changes** covers MX, SPF, DKIM, monitoring-only DMARC, SRV and discovery CNAME records. Publishing MX can redirect incoming mail immediately.
-- **Delivery → Check status → Preview Cloudflare changes** covers the sender verification CNAMEs returned by SMTP2GO. This flow does not publish MX.
-- Existing conflicts stop publication. Review them manually, especially shared SPF policies and active MX records. The server rechecks the preview before creating missing records and never deletes or replaces existing DNS. Writes are sequential. If a request fails, preview again to see which records were created. Concurrent DNS edits are possible. The sandbox blocks Cloudflare writes.
-- After propagation, independently check public answers and use **Verify DNS** for SMTP2GO. A successful DNS write alone does not prove verification.
+1. In **Setup** or **Domains → DNS & DKIM**, find **Set up my domain**. Confirm the detected DNS provider. Changing this selection leaves the certificate renewal provider unchanged.
+2. For an existing mail service, select **Mail services only** to add just the SRV records. Glass DMS suggests IMAP over TLS on 993 and SMTP submission on 465 and 587. POP3 on 995 requires `GLASS_ADVERTISE_POP3=1`. Enable **Include Outlook Autodiscover SRV** only when the mail hostname itself serves the Autodiscover POST endpoint with valid HTTPS on 443. See [mail setup and DNS checks](mail-clients.md#administrator-checklist).
+3. For a new domain, leave **Mail services only** off to include MX, SPF, DKIM, monitoring-only DMARC and the discovery CNAMEs. Verify the proxy and mailboxes first. Publishing MX can redirect incoming mail immediately.
+4. Choose **Preview GoDaddy changes** or **Preview Cloudflare changes** and review each proposed record. Resolve conflicts before publishing. Glass DMS rechecks the preview and only creates missing records. The sandbox blocks writes. Avoid concurrent DNS changes. If a write fails, preview again to see which records were created.
+5. After propagation, check public DNS answers and client connectivity. For SMTP2GO, **Delivery → Check status** offers a separate preview for sender verification CNAMEs only. Use **Verify DNS** after propagation.
 
 ## Outbound delivery
 

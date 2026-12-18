@@ -33,7 +33,11 @@ self.addEventListener("fetch", (event) => {
     req.headers.has("range")
   )
     return;
+  const appPage =
+    req.mode === "navigate" &&
+    ["/mail", "/calendar", "/contacts"].includes(url.pathname);
   if (
+    !appPage &&
     !shell.includes(url.pathname) &&
     !/^\/assets\/[\w.-]+\.(js|css|woff2|svg|png)$/.test(url.pathname)
   )
@@ -41,7 +45,7 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(
     (async () => {
       const cache = await caches.open(cacheName);
-      const cached = await cache.match(req);
+      const cached = await cache.match(appPage ? "/" : req);
       if (cached) return cached;
       const res = await fetch(req);
       if (res.ok && !res.redirected)
@@ -58,8 +62,8 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil(
     (async () => {
       const windows = await clients.matchAll({ type: "window" });
-      const mail = windows.find(
-        (client) => new URL(client.url).pathname === "/",
+      const mail = windows.find((client) =>
+        ["/", "/mail"].includes(new URL(client.url).pathname),
       );
       const inbox = event.notification.data?.inbox;
       if (mail) {

@@ -231,7 +231,8 @@ body,
   display: grid;
   gap: 0.8rem;
 }
-.mail-window {
+.mail-window,
+.organizer {
   position: relative;
   height: 100dvh;
   display: flex;
@@ -255,10 +256,10 @@ body,
   gap: 0.5rem;
 }
 .mail-top {
-  height: 3.25rem;
-  flex: none;
   background: var(--glass-fill-chrome);
   border-bottom: 1px solid var(--mail-line);
+  height: 3.25rem;
+  flex: none;
   padding: 0 1rem;
 }
 .mail-top .brand {
@@ -269,6 +270,12 @@ body,
 }
 .mail-top .mail-logo {
   width: 1.8rem;
+}
+.app-mark {
+  color: var(--accent-fg);
+  background: linear-gradient(color-mix(in srgb, var(--accent) 80%, white), var(--accent));
+  border-radius: 25%;
+  padding: 0.22rem;
 }
 .mail-top b {
   font-weight: 550;
@@ -328,6 +335,7 @@ body,
 }
 .mail-nav .fa-list-row-icon svg,
 .mail-window .icon svg,
+.organizer .icon svg,
 .mail-nav .icon svg,
 .reader > header svg,
 .list-actions svg {
@@ -664,7 +672,8 @@ body,
   }
 }
 /* The three panels meet the window edges. Keep the grip above adjacent panes. */
-.workspace .fa-pane-surface {
+.workspace .fa-pane-surface,
+.organizer .fa-panel.organizer-panel {
   border: 0;
   border-radius: 0;
   box-shadow: none;
@@ -698,11 +707,10 @@ body,
 .brand {
   font-family: var(--font-display);
 }
-.reader article {
+.reader article,
+.person-card article,
+.book-results {
   background: var(--glass-fill-card);
-}
-:root[data-style="glass"] .workspace .fa-pane-surface {
-  background: var(--glass-fill-panel);
 }
 :root[data-style="glass"] .mail-top {
   backdrop-filter: blur(var(--glass-blur-chrome));
