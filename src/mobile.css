@@ -66,7 +66,7 @@
   .phone-nav > span {
     flex: 1;
   }
-  .organizer .people header > button,
+  .organizer .person-card > header > button,
   .organizer .fa-sch-nav,
   .phone-nav > button,
   .phone-pill,
@@ -138,10 +138,7 @@
   .organizer .phone-edge {
     width: 10px;
   }
-  .organizer .book-bottom > .book-options {
-    order: -1;
-  }
-  .organizer .book-bottom > button {
+  .organizer .search-line > button {
     width: 44px;
     padding: 0;
   }
@@ -153,8 +150,7 @@
   .organizer .fa-sch-head {
     padding: 8px 16px;
   }
-  .organizer .fa-sch-title,
-  .organizer .directory header strong {
+  .organizer .fa-sch-title {
     font-size: clamp(1.4rem, 6.5vw, 2rem);
     font-weight: 700;
     letter-spacing: -0.04em;
@@ -175,14 +171,29 @@
   .organizer:has(.people[data-pane="detail"]) > .phone-nav {
     display: none;
   }
-  .organizer .people header {
+  .organizer .person-card > header {
     flex: none;
     padding: 4px 16px;
   }
   .organizer .fa-sch-nav button,
-  .organizer .people header button {
+  .organizer .person-card > header button {
     min-height: 44px;
     min-width: 44px;
+  }
+  .organizer .contact-editor :is(input, textarea) {
+    font-size: 16px;
+  }
+  .organizer .directory-rows {
+    padding-inline: 0;
+  }
+  .organizer .directory .person {
+    border-radius: 0;
+    padding: 10px 16px;
+    font-size: 17px;
+    gap: 10px;
+  }
+  .organizer .directory .person strong {
+    font-weight: 650;
   }
   .organizer .person-card article {
     margin: 0;
@@ -455,7 +466,7 @@
     border-radius: 4px;
     background: var(--line-strong);
   }
-  .compose > header > button[aria-label="Send"] {
+  .compose > header > button:is([aria-label="Send"], [aria-label="Save"]) {
     background: var(--accent);
     color: var(--accent-fg);
   }

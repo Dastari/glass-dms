@@ -31,7 +31,7 @@ import { DragDropProvider, DropZone, useDraggable } from "glass-ux/drag-drop";
 import { Checkbox } from "glass-ux/checkbox";
 import { ListChecks, CheckCircle2, Circle, X } from "lucide-react";
 import type { ComponentProps } from "react";
-import { AppBar, DrawerTools, IconButton } from "./AppChrome";
+import { AppBar, DrawerTools, IconButton, ListSearch } from "./AppChrome";
 import { lazy, Suspense, useRef } from "react";
 import { ContextMenu } from "glass-ux/context-menu";
 import {
@@ -2805,51 +2805,44 @@ export function Workspace({
             {accountMenu}
           </div>
         )}
-        <div className="search-line">
-          {phone && !isOutbox && filterMenu}
-          {!phone && (!desktopMode || collapsed) && (
-            <IconButton
-              name="Mailboxes"
-              onClick={() => (desktopMode ? setCollapsed(false) : setNav(true))}
-            >
-              {phone ? <ChevronLeft /> : <PanelLeft />}
-            </IconButton>
-          )}
-          <form
-            className="search"
-            onSubmit={(e) => {
-              e.preventDefault();
-              setQ(input);
+        <ListSearch
+          label="Search mailbox"
+          value={input}
+          leading={
+            phone
+              ? !isOutbox && filterMenu
+              : (!desktopMode || collapsed) && (
+                  <IconButton
+                    name="Mailboxes"
+                    onClick={() =>
+                      desktopMode ? setCollapsed(false) : setNav(true)
+                    }
+                  >
+                    <PanelLeft />
+                  </IconButton>
+                )
+          }
+          trailing={
+            phone && (
+              <IconButton name="Compose" onClick={compose}>
+                <SquarePen />
+              </IconButton>
+            )
+          }
+          submit={() => {
+            setQ(input);
+            setPage(0);
+            setSelected(null);
+          }}
+          change={(value) => {
+            setInput(value);
+            if (!value) {
+              setQ("");
               setPage(0);
               setSelected(null);
-            }}
-          >
-            <SearchField
-              aria-label="Search mailbox"
-              placeholder="Search"
-              value={input}
-              onClear={() => {
-                setInput("");
-                setQ("");
-                setPage(0);
-                setSelected(null);
-              }}
-              onChange={(e) => {
-                setInput(e.target.value);
-                if (!e.target.value) {
-                  setQ("");
-                  setPage(0);
-                  setSelected(null);
-                }
-              }}
-            />
-          </form>
-          {phone && (
-            <IconButton name="Compose" onClick={compose}>
-              <SquarePen />
-            </IconButton>
-          )}
-        </div>
+            }
+          }}
+        />
         <div className="list-heading">
           <div>
             <h1>{heading}</h1>

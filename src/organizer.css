@@ -19,7 +19,7 @@
   min-height: 0;
 }
 .book-tools,
-.people header,
+.person-card > header,
 .person,
 .person-actions {
   display: flex;
@@ -155,7 +155,41 @@
 }
 .directory {
   border-right: 1px solid var(--mail-line);
+  overflow: hidden;
 }
+.directory .dav-collection {
+  margin: 0 0.85rem 0.5rem;
+  max-width: none;
+}
+.directory .compact-create {
+  display: none;
+}
+.directory .list-actions {
+  flex: none;
+}
+.reader.contact-editor article {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.contact-editor .book-edit {
+  width: min(100%, 44rem);
+  margin: 0 auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+.contact-editor .compose-field {
+  grid-template-columns: 5.2rem minmax(0, 1fr);
+}
+.contact-editor .contact-fields strong {
+  font-weight: inherit;
+  color: var(--fg-muted);
+}
+.contact-editor footer {
+  justify-content: flex-start;
+}
+.contact-editor footer > :last-child:not(:first-child) {
+  margin-left: auto;
+}
+
 .book-nav .nav-tools:has(strong) + nav h3 {
   display: none;
 }
@@ -167,11 +201,10 @@
   display: flex;
   flex-direction: column;
 }
-.people header {
+.person-card > header {
   padding: 0.5rem 0.9rem;
   min-height: 3.4rem;
 }
-.people header strong,
 .person > span:not(.fa-avatar),
 .person strong,
 .person small {
@@ -180,12 +213,13 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.people header strong,
 .person > span:not(.fa-avatar) {
   flex: 1;
   min-width: 0;
 }
 .directory-rows {
+  flex: 1;
+  overscroll-behavior: contain;
   padding: 0 0.65rem 1rem;
 }
 .directory-rows h4 {
@@ -302,6 +336,12 @@
   .people:not([data-pane="detail"]) > .person-card {
     display: none;
   }
+  .directory .compact-create {
+    display: inline-flex;
+  }
+  .directory {
+    border-right: 0;
+  }
   .people .people-back {
     display: inline-flex;
     margin-right: auto;
@@ -362,7 +402,7 @@
 }
 .contact-line {
   display: grid;
-  grid-template-columns: minmax(5rem, 28%) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(6.5rem, 28%) minmax(0, 1fr) auto;
   gap: 0.45rem;
   align-items: center;
 }

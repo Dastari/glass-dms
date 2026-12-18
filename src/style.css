@@ -703,7 +703,7 @@ body,
 .mail-canvas {
   min-height: 100dvh;
 }
-.mail-window :is(h1, h2),
+:is(.mail-window, .organizer) :is(h1, h2),
 .brand {
   font-family: var(--font-display);
 }

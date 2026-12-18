@@ -160,19 +160,15 @@ try {
   await button(renamed).waitFor({ state: "detached" });
   await source.waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
-  await button("Appearance").click();
-  await button("Style: Glass").click();
+  await button("Mailboxes").click();
+  await button("User settings").click();
+  await dialog.getByRole("button", { name: /More tabs/ }).click();
   await page
-    .getByText("Flat", { exact: true })
+    .getByText("Appearance", { exact: true })
     .filter({ visible: true })
-    .last()
     .click();
-  await button("Mode: Dark").click();
-  await page
-    .getByText("Light", { exact: true })
-    .filter({ visible: true })
-    .last()
-    .click();
+  await dialog.getByRole("button", { name: "Flat", exact: true }).click();
+  await dialog.getByRole("button", { name: "Light", exact: true }).click();
   await button("Done").click();
   await dialog.waitFor({ state: "detached" });
   assert.equal(await root.getAttribute("data-style"), "flat");

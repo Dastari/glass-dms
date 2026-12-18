@@ -67,7 +67,8 @@ async function checkLayout(kind, mobile = false) {
       path: "/tmp/book-" + kind + (mobile ? "-mobile" : "") + ".png",
     });
   if (mobile) {
-    const bar = await page.locator(".book-bottom").boundingBox();
+    if (kind === "contact") await button("Contacts").click();
+    const bar = await page.locator(".organizer .search-line").boundingBox();
     assert.ok(bar.y + bar.height >= 810);
     assert.equal(await page.locator(".book-nav").count(), 0);
   }
@@ -88,7 +89,11 @@ async function checkLayout(kind, mobile = false) {
   assert.equal(box.width, mobile ? 375 : desktop.width);
   assert.ok(
     await page
-      .locator(mobile ? ".book-bottom" : ".book-tools")
+      .locator(
+        mobile || kind === "contact"
+          ? ".organizer .search-line"
+          : ".book-tools",
+      )
       .evaluate((el) => el.scrollWidth <= el.clientWidth),
   );
 }
@@ -170,7 +175,15 @@ try {
     await settings.getByText("Primary account").waitFor();
     await button("Done").click();
     await button("New " + kind).click();
-    const dlg = page.getByRole("dialog").last();
+    const dlg =
+      kind === "contact"
+        ? page.getByRole("region", { name: "New contact" })
+        : page.getByRole("dialog").last();
+    if (kind === "contact") {
+      await dlg.waitFor();
+      assert.equal(await page.getByRole("dialog").count(), 0);
+      assert.ok((await dlg.boundingBox()).x > 0);
+    }
     await dlg
       .getByLabel(kind === "event" ? "Title" : "Name", { exact: true })
       .fill(name);
@@ -236,7 +249,11 @@ try {
       await button("Done").click();
     }
     if (kind === "contact") {
-      await button("Contacts").click();
+      await button("New contact").click();
+      await dlg.waitFor();
+      assert.equal((await dlg.boundingBox()).width, 375);
+      await dlg.getByLabel("Name", { exact: true }).fill("Unsaved");
+      await dlg.getByRole("button", { name: "Cancel" }).click();
       await button("Lists").click();
       await page.locator("aside .person").filter({ hasText: "Family" }).click();
       await entry.click();

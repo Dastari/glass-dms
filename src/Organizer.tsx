@@ -12,6 +12,7 @@ import { Notice } from "glass-ux/notice";
 import { confirm } from "glass-ux/alert-dialog";
 import {
   PanelLeft,
+  UserRoundPlus,
   Ellipsis,
   Plus,
   Share2,
@@ -29,8 +30,8 @@ import {
 } from "glass-ux/scheduler";
 import { Menu } from "glass-ux/menu";
 import { ContactFields } from "./ContactFields";
-import { Contacts, ContactLists } from "./Contacts";
-import { AppBar, DrawerTools, IconButton } from "./AppChrome";
+import { Contacts, ContactLists, ContactEditor } from "./Contacts";
+import { AppBar, DrawerTools, IconButton, ListSearch } from "./AppChrome";
 import { useSwipe } from "./MobileMail";
 import { Upcoming } from "./Upcoming";
 import { Sheet } from "glass-ux/sheet";
@@ -109,7 +110,7 @@ export default function Organizer({
     shouldBlockFn: async ({ action }) => {
       if (busy) return true;
       // Share intentionally opens a draft. History navigation can discard edits.
-      if (action === "PUSH" || action === "REPLACE") return false;
+      if (calendar && (action === "PUSH" || action === "REPLACE")) return false;
       return !(await confirm({
         title: "Discard changes to this " + kind + "?",
         confirmLabel: "Discard",
@@ -340,6 +341,19 @@ export default function Organizer({
     required = false,
   ) {
     const v = String(edit?.[k] || "");
+    if (!calendar)
+      return (
+        <label className="compose-field">
+          <span>{label}</span>
+          <Input
+            aria-label={label}
+            autoFocus={k === "name"}
+            required={required}
+            value={v}
+            onChange={(e) => set({ ...edit!, [k]: e.target.value })}
+          />
+        </label>
+      );
     return (
       <Field label={label}>
         <Input
@@ -381,7 +395,7 @@ export default function Organizer({
   const drawerLabel = calendar ? "Upcoming" : "Lists";
   const Content = phone ? "div" : Panel;
   const edge = useSwipe("x", (dx) => {
-    if (dx < 60 || busy) return;
+    if (dx < 60 || busy || edit) return;
     if (calendar) switchApp();
     else if (selected) select(undefined);
     else showSheet(true);
@@ -422,7 +436,7 @@ export default function Organizer({
     </div>
   );
   const drawer = (
-    <aside className="mail-nav book-nav">
+    <aside className="mail-nav book-nav" inert={!!edit}>
       <DrawerTools
         app={kind}
         desktop={desktop}
@@ -459,6 +473,240 @@ export default function Organizer({
       )}
     </aside>
   );
+  const sidebarButton = !phone && (!desktop || collapsed) && (
+    <IconButton
+      name={desktop ? "Show sidebar" : drawerLabel}
+      onClick={() => (desktop ? collapse(false) : showSheet(true))}
+    >
+      <PanelLeft />
+    </IconButton>
+  );
+  const options = (
+    <Menu.Root>
+      <Menu.Trigger
+        render={
+          <Button
+            icon={<Ellipsis />}
+            className="book-options"
+            variant="ghost"
+            aria-label={title + " options"}
+          />
+        }
+      />
+      <Menu.Popup align={phone ? "start" : "end"}>
+        {phone && (
+          <>
+            {!calendar && (
+              <Menu.Item
+                icon={<Mail />}
+                disabled={busy}
+                onClick={() => switchApp()}
+              >
+                Mail
+              </Menu.Item>
+            )}
+            <Menu.Item
+              icon={calendar ? <ContactRound /> : <CalendarDays />}
+              disabled={busy}
+              onClick={() => switchApp(calendar ? "contact" : "event")}
+            >
+              {calendar ? "Contacts" : "Calendar"}
+            </Menu.Item>
+            <Menu.Item icon={<Settings />} onClick={() => openSettings()}>
+              {title} settings
+            </Menu.Item>
+            <Menu.Separator />
+          </>
+        )}
+        <Menu.Item
+          icon={<RefreshCw />}
+          disabled={busy || list.isFetching}
+          onClick={() => {
+            fail("");
+            void list.refetch();
+          }}
+        >
+          Refresh
+        </Menu.Item>
+        {!remote && (
+          <Menu.Item disabled={busy} onClick={() => input.current?.click()}>
+            Import {calendar ? "ICS" : "vCard"}
+          </Menu.Item>
+        )}
+        <Menu.Item disabled={!entries.length} onClick={exportAll}>
+          Export
+        </Menu.Item>
+      </Menu.Popup>
+    </Menu.Root>
+  );
+  const create =
+    calendar && !phone ? (
+      <Button
+        variant="primary"
+        icon={<Plus />}
+        disabled={busy}
+        onClick={() => createEvent()}
+      >
+        New event
+      </Button>
+    ) : (
+      <IconButton
+        name={"New " + kind}
+        disabled={busy}
+        onClick={() =>
+          calendar
+            ? createEvent()
+            : openEditor({ id: crypto.randomUUID(), name: "", group })
+        }
+      >
+        {calendar ? <Plus /> : <UserRoundPlus />}
+      </IconButton>
+    );
+  const deleteButton = edit && existing && (
+    <Button
+      variant="ghost"
+      disabled={busy}
+      onClick={async () => {
+        if (series) {
+          apply(edit, true);
+          return;
+        }
+        if (
+          await confirm({
+            title: "Delete " + (edit.repeat ? "entire series" : kind) + "?",
+            tone: "danger",
+            confirmLabel: "Delete",
+          })
+        )
+          void save([edit], true);
+      }}
+    >
+      Delete
+    </Button>
+  );
+  const editTitle = editingCard
+    ? "Edit My Card"
+    : (existing ? "Edit " : "New ") + kind;
+  const editForm = edit && (
+    <>
+      {error && <Notice tone="danger">{error}</Notice>}
+      <form
+        id="organizer-edit"
+        className={calendar ? "book-edit" : "book-edit compose-fields"}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (
+            calendar &&
+            (!edit.start ||
+              !edit.end ||
+              (edit.allDay
+                ? edit.end.slice(0, 10) < edit.start.slice(0, 10)
+                : edit.end <= edit.start) ||
+              (edit.until && edit.until < edit.start.slice(0, 10)))
+          ) {
+            fail("Check the start, end and repeat dates.");
+            return;
+          }
+          apply(
+            edit.allDay
+              ? {
+                  ...edit,
+                  start: edit.start!.slice(0, 10) + "T00:00",
+                  end: edit.end!.slice(0, 10) + "T00:00",
+                }
+              : edit,
+          );
+        }}
+      >
+        {editingCard && (
+          <>
+            <div className="my-card-photo">
+              <EditableAvatar
+                name={edit.name || session.email}
+                src={photo ? "data:image/png;base64," + photo : undefined}
+                output={{ size: 96, type: "image/png" }}
+                disabled={busy}
+                onSave={async (change) => {
+                  const data = await imagePreview(change.blob);
+                  setPhoto(data.split(",")[1]);
+                }}
+                onRemove={() => {
+                  setPhoto("");
+                  setSharePhoto(false);
+                }}
+              />
+              <div>
+                <strong>{session.email}</strong>
+                <p>
+                  Your name appears on outgoing mail. Contact details stay
+                  private unless you share the card.
+                </p>
+              </div>
+            </div>
+            <Checkbox
+              disabled={!photo}
+              checked={sharePhoto}
+              onCheckedChange={(v) => setSharePhoto(!!v)}
+              label="Send my photo with mail from this mailbox and its aliases"
+              description="Compatible mail apps can show a small image from the Face header."
+            />
+          </>
+        )}
+        {field("name", calendar ? "Title" : "Name", "text", true)}
+        {calendar ? (
+          <>
+            <Checkbox
+              checked={!!edit.allDay}
+              onCheckedChange={(v) => set({ ...edit, allDay: !!v })}
+              label="All day"
+            />
+            <div className="book-fields">
+              {field(
+                "start",
+                "Starts",
+                edit.allDay ? "date" : "datetime-local",
+                true,
+              )}
+              {field(
+                "end",
+                "Ends",
+                edit.allDay ? "date" : "datetime-local",
+                true,
+              )}
+            </div>
+            <div className="book-fields">
+              {field("location", "Location")}
+              <Field label="Color">
+                <Select
+                  value={edit.color || "Automatic"}
+                  options={["Automatic", ...colors].map((value) => ({
+                    value,
+                    label: value,
+                  }))}
+                  onValueChange={(v) => set({ ...edit, color: v || "" })}
+                />
+              </Field>
+            </div>
+            <Recurrence item={edit} set={set} />
+            {edit.repeat && field("until", "Repeat until", "date")}
+          </>
+        ) : (
+          <>
+            <ContactFields item={edit} set={set} />
+            {field("company", "Company")}
+            {!editingCard && field("group", "Group")}
+          </>
+        )}
+        <Field label="Notes">
+          <textarea
+            rows={4}
+            value={edit.notes ?? ""}
+            onChange={(e) => set({ ...edit, notes: e.target.value })}
+          />
+        </Field>
+      </form>
+    </>
+  );
   return (
     <main className="organizer" aria-label={title}>
       {phone ? (
@@ -470,13 +718,13 @@ export default function Organizer({
           >
             <ChevronLeft />
           </IconButton>
-          <strong>Glass {title}</strong>
+          {calendar ? <strong>Glass {title}</strong> : <span />}
           {account}
         </div>
       ) : (
         <AppBar app={kind} appearance={appearance} account={account} />
       )}
-      {phone && collection}
+      {phone && calendar && collection}
       <Content className="organizer-panel">
         {desktop ? (
           !collapsed && drawer
@@ -493,132 +741,59 @@ export default function Organizer({
         )}
         <div className="book-main">
           {phone && <div className="phone-edge" aria-hidden {...edge} />}
-          <div className={phone ? "search-line book-bottom" : "book-tools"}>
-            {!phone && (!desktop || collapsed) && (
-              <IconButton
-                name={desktop ? "Show sidebar" : drawerLabel}
-                onClick={() => (desktop ? collapse(false) : showSheet(true))}
-              >
-                <PanelLeft />
-              </IconButton>
-            )}
-            {!phone && collection}
-            <div className={phone ? "search" : "book-search"}>
-              <SearchField
-                aria-label={"Search " + title}
-                onClear={() => find("")}
-                placeholder={phone ? "Search" : "Search " + title.toLowerCase()}
+          {calendar &&
+            (phone ? (
+              <ListSearch
+                label="Search Calendar"
                 value={search}
-                onChange={(e) => {
-                  find(e.target.value);
-                  select(undefined);
-                }}
+                change={find}
+                leading={options}
+                trailing={create}
               />
-            </div>
-            <Menu.Root>
-              <Menu.Trigger
-                render={
-                  <Button
-                    icon={<Ellipsis />}
-                    className="book-options"
-                    variant="ghost"
-                    aria-label={title + " options"}
+            ) : (
+              <div className="book-tools">
+                {sidebarButton}
+                {collection}
+                <div className="book-search">
+                  <SearchField
+                    aria-label="Search Calendar"
+                    onClear={() => find("")}
+                    placeholder="Search calendar"
+                    value={search}
+                    onChange={(e) => find(e.target.value)}
                   />
-                }
-              />
-              <Menu.Popup align={phone ? "start" : "end"}>
-                {phone && (
-                  <>
-                    {!calendar && (
-                      <Menu.Item
-                        icon={<Mail />}
-                        disabled={busy}
-                        onClick={() => switchApp()}
-                      >
-                        Mail
-                      </Menu.Item>
-                    )}
-                    <Menu.Item
-                      icon={calendar ? <ContactRound /> : <CalendarDays />}
-                      disabled={busy}
-                      onClick={() => switchApp(calendar ? "contact" : "event")}
-                    >
-                      {calendar ? "Contacts" : "Calendar"}
-                    </Menu.Item>
-                    <Menu.Item
-                      icon={<Settings />}
-                      onClick={() => openSettings()}
-                    >
-                      {title} settings
-                    </Menu.Item>
-                    <Menu.Separator />
-                  </>
-                )}
-                <Menu.Item
-                  icon={<RefreshCw />}
-                  disabled={busy || list.isFetching}
-                  onClick={() => {
-                    fail("");
-                    void list.refetch();
-                  }}
-                >
-                  Refresh
-                </Menu.Item>
-                {!remote && (
-                  <Menu.Item
-                    disabled={busy}
-                    onClick={() => input.current?.click()}
-                  >
-                    Import {calendar ? "ICS" : "vCard"}
-                  </Menu.Item>
-                )}
-                <Menu.Item disabled={!entries.length} onClick={exportAll}>
-                  Export
-                </Menu.Item>
-              </Menu.Popup>
-            </Menu.Root>
-            <Button
-              className={phone ? "icon" : undefined}
-              variant={phone ? "ghost" : "primary"}
-              aria-label={"New " + kind}
-              disabled={busy}
-              icon={<Plus />}
-              onClick={() =>
-                calendar
-                  ? createEvent()
-                  : openEditor({ id: crypto.randomUUID(), name: "", group })
+                </div>
+                {options}
+                {create}
+              </div>
+            ))}
+          <input
+            hidden
+            type="file"
+            ref={input}
+            accept={calendar ? ".ics" : ".vcf"}
+            onChange={async (e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (!f) return;
+              try {
+                if (f.size > 4000000)
+                  throw Error("Choose a file smaller than 4 MB.");
+                const items = decode(kind, await f.text());
+                if (
+                  await confirm({
+                    title: "Import " + items.length + " entries?",
+                    description:
+                      "Entries with matching identifiers will be updated.",
+                    confirmLabel: "Import",
+                  })
+                )
+                  await save(items);
+              } catch (err) {
+                fail((err as Error).message);
               }
-            >
-              {!phone && <span>New {kind}</span>}
-            </Button>
-            <input
-              hidden
-              type="file"
-              ref={input}
-              accept={calendar ? ".ics" : ".vcf"}
-              onChange={async (e) => {
-                const f = e.target.files?.[0];
-                e.target.value = "";
-                if (!f) return;
-                try {
-                  if (f.size > 4000000)
-                    throw Error("Choose a file smaller than 4 MB.");
-                  const items = decode(kind, await f.text());
-                  if (
-                    await confirm({
-                      title: "Import " + items.length + " entries?",
-                      description:
-                        "Entries with matching identifiers will be updated.",
-                      confirmLabel: "Import",
-                    })
-                  )
-                    await save(items);
-                } catch (err) {
-                  fail((err as Error).message);
-                }
-              }}
-            />
-          </div>
+            }}
+          />
           {skipped > 0 && (
             <Notice>
               {skipped} unsupported{" "}
@@ -677,6 +852,37 @@ export default function Organizer({
           ) : (
             <Contacts
               key={source}
+              phone={phone}
+              options={options}
+              create={create}
+              searchBar={
+                <ListSearch
+                  label="Search Contacts"
+                  value={search}
+                  change={(value) => {
+                    find(value);
+                    select(undefined);
+                  }}
+                  leading={phone ? options : sidebarButton}
+                  trailing={phone && create}
+                />
+              }
+              collection={collection}
+              editingId={edit?.id}
+              editor={
+                edit && (
+                  <ContactEditor
+                    title={editTitle}
+                    name={edit.name}
+                    busy={busy}
+                    phone={phone}
+                    cancel={cancel}
+                    remove={deleteButton}
+                  >
+                    {editForm}
+                  </ContactEditor>
+                )
+              }
               card={
                 card &&
                 !group &&
@@ -698,7 +904,7 @@ export default function Organizer({
         </div>
       </Content>
       {settingsDialog}
-      {edit && (
+      {calendar && edit && (
         <Dialog.Root
           open
           onOpenChange={(v) => {
@@ -706,138 +912,8 @@ export default function Organizer({
           }}
         >
           <Dialog.Popup size="md">
-            <Dialog.Header
-              title={
-                editingCard
-                  ? "Edit My Card"
-                  : (existing ? "Edit " : "New ") + kind
-              }
-              close
-            />
-            <Dialog.Body>
-              {error && <Notice tone="danger">{error}</Notice>}
-              <form
-                id="organizer-edit"
-                className="book-edit"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (
-                    calendar &&
-                    (!edit.start ||
-                      !edit.end ||
-                      (edit.allDay
-                        ? edit.end.slice(0, 10) < edit.start.slice(0, 10)
-                        : edit.end <= edit.start) ||
-                      (edit.until && edit.until < edit.start.slice(0, 10)))
-                  ) {
-                    fail("Check the start, end and repeat dates.");
-                    return;
-                  }
-                  apply(
-                    edit.allDay
-                      ? {
-                          ...edit,
-                          start: edit.start!.slice(0, 10) + "T00:00",
-                          end: edit.end!.slice(0, 10) + "T00:00",
-                        }
-                      : edit,
-                  );
-                }}
-              >
-                {editingCard && (
-                  <>
-                    <div className="my-card-photo">
-                      <EditableAvatar
-                        name={edit.name || session.email}
-                        src={
-                          photo ? "data:image/png;base64," + photo : undefined
-                        }
-                        output={{ size: 96, type: "image/png" }}
-                        disabled={busy}
-                        onSave={async (change) => {
-                          const data = await imagePreview(change.blob);
-                          setPhoto(data.split(",")[1]);
-                        }}
-                        onRemove={() => {
-                          setPhoto("");
-                          setSharePhoto(false);
-                        }}
-                      />
-                      <div>
-                        <strong>{session.email}</strong>
-                        <p>
-                          Your name appears on outgoing mail. Contact details
-                          stay private unless you share the card.
-                        </p>
-                      </div>
-                    </div>
-                    <Checkbox
-                      disabled={!photo}
-                      checked={sharePhoto}
-                      onCheckedChange={(v) => setSharePhoto(!!v)}
-                      label="Send my photo with mail from this mailbox and its aliases"
-                      description="Compatible mail apps can show a small image from the Face header."
-                    />
-                  </>
-                )}
-                {field("name", calendar ? "Title" : "Name", "text", true)}
-                {calendar ? (
-                  <>
-                    <Checkbox
-                      checked={!!edit.allDay}
-                      onCheckedChange={(v) => set({ ...edit, allDay: !!v })}
-                      label="All day"
-                    />
-                    <div className="book-fields">
-                      {field(
-                        "start",
-                        "Starts",
-                        edit.allDay ? "date" : "datetime-local",
-                        true,
-                      )}
-                      {field(
-                        "end",
-                        "Ends",
-                        edit.allDay ? "date" : "datetime-local",
-                        true,
-                      )}
-                    </div>
-                    <div className="book-fields">
-                      {field("location", "Location")}
-                      <Field label="Color">
-                        <Select
-                          value={edit.color || "Automatic"}
-                          options={["Automatic", ...colors].map((value) => ({
-                            value,
-                            label: value,
-                          }))}
-                          onValueChange={(v) =>
-                            set({ ...edit, color: v || "" })
-                          }
-                        />
-                      </Field>
-                    </div>
-                    <Recurrence item={edit} set={set} />
-                    {edit.repeat && field("until", "Repeat until", "date")}
-                  </>
-                ) : (
-                  <>
-                    <ContactFields item={edit} set={set} />
-                    <div className="book-fields">
-                      {field("company", "Company")}
-                      {!editingCard && field("group", "Group")}
-                    </div>
-                  </>
-                )}
-                <Field label="Notes">
-                  <textarea
-                    rows={4}
-                    value={edit.notes ?? ""}
-                    onChange={(e) => set({ ...edit, notes: e.target.value })}
-                  />
-                </Field>
-              </form>
-            </Dialog.Body>
+            <Dialog.Header title={editTitle} close />
+            <Dialog.Body>{editForm}</Dialog.Body>
             <Dialog.Footer>
               {existing && calendar && (
                 <Button
@@ -851,31 +927,7 @@ export default function Organizer({
                   Share
                 </Button>
               )}
-              {existing && (
-                <Button
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={async () => {
-                    if (series) {
-                      apply(edit, true);
-                      return;
-                    }
-                    if (
-                      await confirm({
-                        title:
-                          "Delete " +
-                          (edit.repeat ? "entire series" : kind) +
-                          "?",
-                        tone: "danger",
-                        confirmLabel: "Delete",
-                      })
-                    )
-                      void save([edit], true);
-                  }}
-                >
-                  Delete
-                </Button>
-              )}
+              {deleteButton}
               <Button disabled={busy} variant="ghost" onClick={cancel}>
                 Cancel
               </Button>

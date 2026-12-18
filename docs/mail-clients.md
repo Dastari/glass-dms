@@ -38,7 +38,9 @@ The gear opens **User settings** on the current app’s tab. Use **Calendar** to
 
 The desktop sidebar lets you switch apps, open the current app’s settings, and browse contact lists or the next 30 days of events. Choose an event to edit that occurrence. The Upcoming list follows today even when you browse another month.
 
-On a phone, use the bottom bar to search, create an entry with **+**, or open **…** for settings and app shortcuts. Choose **Agenda** in Calendar to see events for the selected month. In Contacts, go back from a card to the directory, then open **Lists** to filter by group.
+Search Contacts from the contact list. The **New contact** icon opens an editor beside the list on desktop. On phones the editor fills the screen. Use the checkmark to save or **×** to cancel.
+
+On a phone, use the bottom bar to search, create an entry, or open **…** for settings and app shortcuts. Choose **Agenda** in Calendar to see events for the selected month. In Contacts, go back from a card to the directory, then open **Lists** to filter by group.
 
 ### Connect Glass Mail to a remote provider
 

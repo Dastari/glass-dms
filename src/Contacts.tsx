@@ -1,8 +1,13 @@
-import { useState, Fragment } from "react";
+import { useState, Fragment, type ReactNode } from "react";
+import { IconButton } from "./AppChrome";
+import { useSwipe } from "./MobileMail";
+import { confirm } from "glass-ux/alert-dialog";
 import { Avatar } from "glass-ux/avatar";
 import { Button } from "glass-ux/button";
 import {
   ArrowDownAZ,
+  X,
+  Check,
   ArrowUpZA,
   ChevronLeft,
   ContactRound,
@@ -50,7 +55,90 @@ export function ContactLists({
   );
 }
 
+export function ContactEditor({
+  title,
+  name,
+  busy,
+  phone,
+  cancel,
+  remove,
+  children,
+}: {
+  title: string;
+  name: string;
+  busy: boolean;
+  phone: boolean;
+  cancel: () => void;
+  remove: ReactNode;
+  children: ReactNode;
+}) {
+  const swipe = useSwipe("y", async (dy) => {
+    if (
+      dy > 65 &&
+      !busy &&
+      (await confirm({
+        title: "Discard changes to this contact?",
+        confirmLabel: "Discard",
+        tone: "danger",
+      }))
+    )
+      cancel();
+  });
+  const save = (
+    <Button
+      disabled={busy}
+      form="organizer-edit"
+      type="submit"
+      variant="primary"
+      aria-label="Save"
+      icon={phone ? <Check /> : undefined}
+    >
+      {!phone && "Save"}
+    </Button>
+  );
+  return (
+    <section className="reader compose contact-editor" aria-label={title}>
+      <header {...(phone ? swipe : {})}>
+        {phone && (
+          <Button
+            disabled={busy}
+            aria-label="Cancel"
+            icon={<X />}
+            variant="ghost"
+            onClick={cancel}
+          />
+        )}
+        <strong data-compose-title>{name.trim() || title}</strong>
+        {phone ? (
+          save
+        ) : (
+          <Button disabled={busy} variant="ghost" onClick={cancel}>
+            Cancel
+          </Button>
+        )}
+      </header>
+      <article>
+        {children}
+        {phone && remove}
+      </article>
+      {!phone && (
+        <footer>
+          {save}
+          {remove}
+        </footer>
+      )}
+    </section>
+  );
+}
+
 export function Contacts({
+  phone,
+  options,
+  create,
+  collection,
+  editor,
+  editingId,
+  searchBar,
   card,
   photo,
   entries,
@@ -62,6 +150,13 @@ export function Contacts({
   write,
   share,
 }: {
+  phone: boolean;
+  options: ReactNode;
+  create: ReactNode;
+  collection: ReactNode;
+  editor: ReactNode;
+  editingId?: string;
+  searchBar: ReactNode;
   card?: Item;
   photo?: string;
   entries: Item[];
@@ -93,24 +188,42 @@ export function Contacts({
   return (
     <div
       className="people"
-      data-pane={active && selected === active.id ? "detail" : "directory"}
+      data-pane={
+        editor || (active && selected === active.id) ? "detail" : "directory"
+      }
     >
-      <section className="directory">
-        <header>
-          <strong>{group || "All Contacts"}</strong>
-          <Button
-            variant="ghost"
-            aria-label={descending ? "Sort A to Z" : "Sort Z to A"}
-            icon={descending ? <ArrowUpZA /> : <ArrowDownAZ />}
-            onClick={() => reverse(!descending)}
-          />
-        </header>
+      <section className="list directory" inert={!!editor}>
+        {searchBar}
+        <div className="list-heading">
+          <div>
+            <h1>{group || "All Contacts"}</h1>
+            <span aria-live="polite">
+              {visible.length.toLocaleString()}{" "}
+              {visible.length === 1 ? "Contact" : "Contacts"}
+            </span>
+          </div>
+          <div className="list-actions">
+            <IconButton
+              name={descending ? "Sort A to Z" : "Sort Z to A"}
+              onClick={() => reverse(!descending)}
+            >
+              {descending ? <ArrowUpZA /> : <ArrowDownAZ />}
+            </IconButton>
+            {!phone && (
+              <>
+                {options}
+                <span className="compact-create">{create}</span>
+              </>
+            )}
+          </div>
+        </div>
+        {collection}
         <div key={group} className="directory-rows">
           {card && (
             <button
               type="button"
               className="person my-card"
-              aria-pressed={active === card}
+              aria-pressed={editingId ? editingId === card.id : active === card}
               onClick={() => select(card.id)}
             >
               <Avatar src={picture} name={card.name} decorative size="lg" />
@@ -130,7 +243,7 @@ export function Contacts({
               )}
               <button
                 className="person"
-                aria-pressed={i === active}
+                aria-pressed={editingId ? editingId === i.id : i === active}
                 onClick={() => select(i.id)}
               >
                 <Avatar name={i.name} decorative size="lg" />
@@ -143,32 +256,37 @@ export function Contacts({
           ))}
         </div>
       </section>
-      <section className="person-card">
-        {active && (
-          <>
-            <header>
-              <Button
-                className="people-back"
-                variant="ghost"
-                icon={<ChevronLeft />}
-                onClick={() => select()}
-              >
-                Contacts
-              </Button>
-              <Button
-                variant="ghost"
-                aria-label={"Share " + active.name}
-                icon={<Share2 />}
-                onClick={() => share(active)}
-              />
-              <Button
-                variant="ghost"
-                icon={<Pencil />}
-                onClick={() => edit(active)}
-              >
-                Edit
-              </Button>
-            </header>
+      {editor || (
+        <section className="person-card">
+          <header>
+            <Button
+              className="people-back"
+              variant="ghost"
+              icon={<ChevronLeft />}
+              onClick={() => select()}
+            >
+              Contacts
+            </Button>
+            {active && (
+              <>
+                <Button
+                  variant="ghost"
+                  aria-label={"Share " + active.name}
+                  icon={<Share2 />}
+                  onClick={() => share(active)}
+                />
+                <Button
+                  variant="ghost"
+                  icon={<Pencil />}
+                  onClick={() => edit(active)}
+                >
+                  Edit
+                </Button>
+              </>
+            )}
+            {create}
+          </header>
+          {active && (
             <article key={active.id}>
               <Avatar
                 size="2xl"
@@ -239,9 +357,9 @@ export function Contacts({
                 )}
               </dl>
             </article>
-          </>
-        )}
-      </section>
+          )}
+        </section>
+      )}
     </div>
   );
 }

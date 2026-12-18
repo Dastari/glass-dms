@@ -49,6 +49,12 @@ async function perform(action, click) {
 const undo = (action) =>
   perform(action, () => page.keyboard.press("Control+z"));
 const menu = async (name) => {
+  // Context menus are disabled while a previous mutation refreshes the rows.
+  await page
+    .locator(".mail-list-entry")
+    .first()
+    .locator(".mail-row-flag:enabled")
+    .waitFor({ state: "attached" });
   await rows.first().click({ button: "right" });
   await item(name).click();
 };

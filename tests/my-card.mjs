@@ -22,7 +22,7 @@ try {
   const mine = page.locator(".directory-rows .my-card");
   await mine.click();
   await button("Edit").click();
-  const editor = page.getByRole("dialog", { name: "Edit My Card" });
+  const editor = page.getByRole("region", { name: "Edit My Card" });
   const name = editor.getByLabel("Name", { exact: true });
   await name.fill("Personal Profile");
   const opt = editor.getByRole("checkbox", { name: /Send my photo/ });

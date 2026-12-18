@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { SearchField } from "glass-ux/input";
 import { Button } from "glass-ux/button";
 import {
   CalendarDays,
@@ -128,6 +129,44 @@ export function DrawerTools({
           <Settings />
         </IconButton>
       </div>
+    </div>
+  );
+}
+
+export function ListSearch({
+  label,
+  value,
+  change,
+  submit,
+  leading,
+  trailing,
+}: {
+  label: string;
+  value: string;
+  change: (value: string) => void;
+  submit?: () => void;
+  leading?: ReactNode;
+  trailing?: ReactNode;
+}) {
+  return (
+    <div className="search-line">
+      {leading}
+      <form
+        className="search"
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit?.();
+        }}
+      >
+        <SearchField
+          aria-label={label}
+          placeholder="Search"
+          value={value}
+          onClear={() => change("")}
+          onChange={(e) => change(e.target.value)}
+        />
+      </form>
+      {trailing}
     </div>
   );
 }

@@ -43,6 +43,8 @@ try {
   const row = page.locator(".swipe-row .mail-row").first();
   await row.waitFor();
   await snap("inbox");
+  const searchBox = () => page.locator(".list .search").boundingBox();
+  const mailSearch = await searchBox();
   await button("Mailboxes").tap();
   await button("Calendar").tap();
   await snap("calendar");
@@ -52,6 +54,18 @@ try {
   await button("Calendar options").tap();
   await page.getByRole("menuitem", { name: "Contacts", exact: true }).tap();
   await snap("contacts");
+  assert.deepEqual(await searchBox(), mailSearch);
+  await button("New contact").tap();
+  const editor = page.getByRole("region", { name: "New contact" });
+  await editor.getByLabel("Name", { exact: true }).fill("Phone test");
+  assert.equal(await editor.locator("header strong").innerText(), "Phone test");
+  await swipe(180, 30, 0, 155);
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Discard" })
+    .tap();
+  await page.locator('[role="alertdialog"]').waitFor({ state: "detached" });
+  await editor.waitFor({ state: "hidden" });
   await page.getByLabel("Search Contacts", { exact: true }).fill("search test");
   await swipe(5, 250, 115);
   await button("Calendar").tap();
