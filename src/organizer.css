@@ -7,10 +7,56 @@
   flex: 1;
   min-height: 0;
 }
-.organizer-panel > .book-nav {
-  flex: 0 0 clamp(14rem, 19vw, 22rem);
-  border-right: 1px solid var(--mail-line);
+.calendar-list {
+  overflow: auto;
+  max-height: 43%;
+  padding-inline: 0.7rem;
+  flex: none;
 }
+.mailbox-sheet .calendar-list {
+  max-height: none;
+}
+.calendar-list header,
+.calendar-list header > button:first-child,
+.calendar-list .fa-choice {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 2.25rem;
+}
+.calendar-list header > button:first-child {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.calendar-list header svg {
+  width: 1rem;
+  flex: none;
+  color: var(--mail-blue);
+}
+.calendar-list strong,
+.calendar-list .fa-choice-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.calendar-list .fa-choice {
+  padding: 0 0.65rem;
+  border-radius: var(--radius-item);
+  cursor: pointer;
+}
+.calendar-list .fa-choice-label {
+  font-size: 1rem;
+}
+.calendar-list .fa-choice:hover {
+  background: var(--fill-hover);
+}
+
 .book-main {
   display: flex;
   flex: 1;
@@ -18,19 +64,12 @@
   min-width: 0;
   min-height: 0;
 }
-.book-tools,
 .person-card > header,
 .person,
 .person-actions {
   display: flex;
   align-items: center;
   gap: 0.6rem;
-}
-.book-tools {
-  min-height: 3.25rem;
-  padding: 0.5rem 1rem;
-  border-bottom: 1px solid var(--mail-line);
-  flex: none;
 }
 .book-nav h3 {
   font-size: 1.15rem;
@@ -40,12 +79,6 @@
 .book-nav .person svg {
   color: var(--accent);
   width: 1.2rem;
-}
-.book-search {
-  margin-right: auto;
-  flex: 1;
-  min-width: 0;
-  max-width: 26rem;
 }
 .book-fields,
 .book-edit {
@@ -90,25 +123,69 @@
 .organizer .fa-sch-cell:is(:first-child, :last-child) {
   background-color: color-mix(in srgb, var(--fill-muted) 40%, transparent);
 }
-@media (min-width: 64rem) {
-  .organizer .fa-sch-head {
-    display: grid;
-    grid-template-columns: 1fr auto 1fr;
+.organizer .fa-sch-nav > button {
+  color: var(--mail-blue);
+  font-size: 1rem;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+.organizer .fa-sch-nav > button:hover {
+  background: var(--fill-hover);
+}
+.organizer .fa-sch-nav svg {
+  color: var(--mail-blue);
+  width: 1.25rem;
+  height: 1.25rem;
+  stroke-width: 1.75;
+}
+/* Glass UX renders Today, Previous, Next. Keep its date handlers. */
+.organizer .fa-sch-nav > button:nth-child(2) {
+  order: -1;
+}
+.organizer .fa-sch-head:has(.fa-sch-actions) {
+  display: grid;
+  grid-template-columns: auto minmax(11rem, 1fr) minmax(0, 24rem) 1fr auto;
+  column-gap: 0;
+}
+.organizer .fa-sch-actions {
+  display: contents;
+}
+.organizer .fa-sch-head:has(.fa-sch-actions) .fa-sch-title {
+  grid-column: 2;
+  grid-row: 1;
+  font-size: 1.3rem;
+}
+.organizer .calendar-sidebar {
+  grid-column: 1;
+  grid-row: 1;
+  margin-inline-end: 0.5rem;
+}
+.organizer .fa-sch-head:has(.fa-sch-actions) .fa-sch-views {
+  grid-column: 3;
+  grid-row: 1;
+  justify-content: center;
+}
+.organizer .fa-sch-head:has(.fa-sch-actions) .fa-sch-nav {
+  grid-column: 4;
+  grid-row: 1;
+  justify-self: end;
+}
+/* Centre the switch across the whole calendar when both sides have room. */
+@container scheduler (min-width: 60rem) {
+  .organizer .fa-sch-head:has(.fa-sch-actions) .fa-sch-views {
+    grid-column: 1 / -1;
+    justify-self: center;
+    width: 24rem;
   }
-  .organizer .fa-sch-title {
-    grid-column: 1;
-    grid-row: 1;
-    font-size: 1.3rem;
-  }
-  .organizer .fa-sch-nav {
-    grid-column: 3;
-    grid-row: 1;
-    justify-self: end;
-  }
-  .organizer .fa-sch-views {
-    grid-column: 2;
-    grid-row: 1;
-  }
+}
+.calendar-actions {
+  grid-column: 5;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-inline-start: 0.5rem;
 }
 .book-results {
   overflow: auto;
@@ -157,6 +234,7 @@
   border-right: 1px solid var(--mail-line);
   overflow: hidden;
 }
+.book-nav .dav-collection,
 .directory .dav-collection {
   margin: 0 0.85rem 0.5rem;
   max-width: none;
@@ -350,14 +428,6 @@
     color: inherit;
     background: transparent;
   }
-  .book-tools {
-    gap: 0.4rem;
-    padding: 0.5rem;
-    flex-wrap: wrap;
-  }
-  .book-tools button span:not(:has(svg)) {
-    display: none;
-  }
   .book-fields {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -365,13 +435,6 @@
 .dav-collection {
   min-width: 0;
   max-width: min(24rem, 30vw);
-}
-@media (max-width: 54rem) {
-  .book-tools .dav-collection {
-    order: 1;
-    max-width: none;
-    width: 100%;
-  }
 }
 .book-weekdays {
   display: grid;

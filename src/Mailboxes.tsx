@@ -358,7 +358,13 @@ export function MailboxEditor({
     value: "dav",
     label: "Calendars and contacts",
     icon: <CalendarDays />,
-    content: <DavSettings email={m.email} protocol={m.protocol} />,
+    content: (
+      <DavSettings
+        external={remote}
+        email={remote ? m.email : session.primaryEmail}
+        protocol={m.protocol}
+      />
+    ),
   });
   if (remote && m.protocol === "imap")
     sections.push({

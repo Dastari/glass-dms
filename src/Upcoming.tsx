@@ -26,7 +26,7 @@ export function Upcoming({
 }: {
   entries: Item[];
   open: (item: Item, occurrence: string) => void;
-  loading: boolean;
+  loading: "pending" | "loading" | "ready";
 }) {
   const [now, setNow] = useState(() => new Date());
   const [offset, setOffset] = useState(0);
@@ -55,9 +55,9 @@ export function Upcoming({
           Back to today
         </Button>
       )}
-      {loading ? (
+      {loading === "loading" ? (
         <p>Loading events…</p>
-      ) : !groups.size ? (
+      ) : loading === "ready" && !groups.size ? (
         <p>
           No upcoming events through {heading.format(new Date(end + "T12:00"))}.
         </p>
@@ -91,7 +91,7 @@ export function Upcoming({
           ))}
         </section>
       ))}
-      {!loading && (
+      {loading === "ready" && (
         <Button
           size="sm"
           variant="ghost"

@@ -154,6 +154,27 @@ async fn parse(req: Request) -> Result<(Value, Vec<Upload>)> {
         Ok((Json::<Value>::from_request(req, &()).await?.0, vec![]))
     }
 }
+fn begin_attempt(app: &App, ip: IpAddr, now: Instant) -> bool {
+    let mut attempts = app.attempts.lock().unwrap();
+    attempts.retain(|_, a| {
+        a.retain(|t| t.elapsed().as_secs() < 300);
+        !a.is_empty()
+    });
+    let recent = attempts.entry(ip).or_default();
+    if recent.len() >= 12 {
+        return false;
+    }
+    recent.push(now);
+    true
+}
+fn finish_attempt(app: &App, ip: IpAddr, now: Instant) {
+    app.attempts
+        .lock()
+        .unwrap()
+        .entry(ip)
+        .or_default()
+        .retain(|t| *t != now);
+}
 async fn authenticate(
     app: &App,
     ip: IpAddr,
@@ -179,20 +200,11 @@ async fn authenticate(
         return Ok(Err(error(400, "Enter a valid mailbox and password.")));
     }
     let now = Instant::now();
-    {
-        let mut attempts = app.attempts.lock().unwrap();
-        attempts.retain(|_, a| {
-            a.retain(|t| t.elapsed().as_secs() < 300);
-            !a.is_empty()
-        });
-        let recent = attempts.entry(ip).or_default();
-        if recent.len() >= 12 {
-            return Ok(Err(error(
-                429,
-                "Too many attempts. Try again in five minutes.",
-            )));
-        }
-        recent.push(now);
+    if !begin_attempt(app, ip, now) {
+        return Ok(Err(error(
+            429,
+            "Too many attempts. Try again in five minutes.",
+        )));
     }
     let mut user = User {
         remote: provider.as_ref().map(|(_, r)| r.clone()),
@@ -235,12 +247,7 @@ async fn authenticate(
         }
         return Err(e);
     }
-    app.attempts
-        .lock()
-        .unwrap()
-        .entry(ip)
-        .or_default()
-        .retain(|t| *t != now);
+    finish_attempt(app, ip, now);
     let (hash, independent) = auth?;
     if independent {
         user.protocol = "account".into();

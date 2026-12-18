@@ -147,6 +147,8 @@ mod tests {
             ("submissions", 465),
             ("pop3s", 995),
             ("autodiscover", 443),
+            ("caldavs", 443),
+            ("carddavs", 443),
         ] {
             let r = json!({"name":format!("_{service}._tcp.example.org"),"type":"SRV",
                 "data":{"target":"mail.example.org","priority":0,"weight":1,"port":port}});

@@ -25,7 +25,7 @@ After restoring an older backup, review and revoke restored devices before recon
 ### Connect a device to Glass Mail
 
 1. Open **User settings → App passwords → New password**. Choose an active hosted mailbox you own and name the device. Turn off IMAP if you only want calendar or contact access. Enable **CalDAV**, **CardDAV** or both. Existing device passwords keep their original permissions.
-2. In the device's calendar or contacts app, add a CalDAV or CardDAV account. Enter the public **webmail** hostname, enable HTTPS and use the full selected mailbox address with the generated app password. The regular web password is rejected on DAV endpoints.
+2. In the device's calendar or contacts app, add a CalDAV or CardDAV account. Enter the public **webmail** hostname, enable HTTPS and use the full selected mailbox address with the generated app password. Alternatively, use your primary Glass Mail sign-in address and regular password for access to both services. With an app password, use the address you selected when issuing it. Revoking that device leaves other devices connected.
 3. If automatic discovery fails, enter `https://mail.example.org/dav/` with your actual webmail hostname. Clients that ask for the collection itself can use `/dav/calendars/default/` or `/dav/addressbooks/default/`.
 
 Each sign-in account shares a single local calendar and address book across its mailboxes. A device with a DAV permission can read, change and delete entries in that entire local collection. External collections stay with their provider. Connect your device directly to the provider for those.
@@ -34,7 +34,11 @@ Each sign-in account shares a single local calendar and address book across its 
 
 Mail opens by default at `/` and is also available at `/mail`. Open Calendar or Contacts from the sidebar, or bookmark `/calendar` and `/contacts`. Back and Forward switch between visited apps.
 
-The gear opens **User settings** on the current app’s tab. Use **Calendar** to manage CalDAV calendars and **Contacts** to manage CardDAV address books for the active mailbox. Switch mailboxes before connecting collections for a different account.
+The gear opens **User settings** on the current app’s tab. The Calendar and Contacts tabs show hosted connection details and existing links. To add a provider, open the settings for its external mailbox.
+
+Drag the divider to resize the drawer. Mail, Contacts and Calendar share its preferred width in this browser, subject to the space each view needs. Check calendars grouped by mailbox to include them in the grid, Upcoming and search. On a phone open **… → Calendars**. Filters carry over during navigation and reset on reload.
+
+Use **+** beside your account to create a named category and pick a colour. Choose a calendar when adding an event. Existing hosted events can change category. Categories use iCalendar `CATEGORIES` in the shared hosted collection. The first category on an imported event controls its grouping. External calendars remain separate. Editing an existing event always uses its original collection.
 
 The desktop sidebar lets you switch apps, open the current app’s settings, and browse contact lists or the next 30 days of events. Choose an event to edit that occurrence. The Upcoming list follows today even when you browse another month.
 
@@ -45,14 +49,16 @@ On a phone, use the bottom bar to search, create an entry, or open **…** for s
 ### Connect Glass Mail to a remote provider
 
 1. An administrator adds the provider’s DAV hostname under **Server settings → Approved import and sync hosts**. For example, enter `dav.example.org:443` to allow just this TLS port. A bare hostname allows the default ports for the supported services. Check that the hostname is trusted before approving it.
-2. Open **Mailbox settings → Calendars and contacts** for the desired mailbox, including linked IMAP and POP accounts. Choose the service and enter the HTTPS server or exact collection URL, DAV username and provider app password. Glass Mail uses HTTP Basic authentication over TLS. The mail connection’s password and OAuth grants are separate. Providers requiring OAuth for DAV are currently unsupported.
+2. Open **Mailbox settings → Calendars and contacts** for a linked external IMAP or POP account. Choose CalDAV or CardDAV. **Find server** looks up secure SRV and optional TXT path records for the email domain, falling back to the HTTPS well-known path. Review the proposed host or enter a provider URL manually. Enter the DAV username and provider app password. Glass Mail uses HTTP Basic authentication over TLS. The mail connection’s password and OAuth grants are separate. Providers requiring OAuth for DAV are currently unsupported.
 3. Choose **Find collections**, select a calendar or address book and choose **Connect collection**. Repeat for other collections. If the provider redirects to a different host, approve that host and enter the final HTTPS collection URL directly. Discovery never forwards credentials to a different origin.
-4. In Calendar or Contacts, choose the collection in the toolbar. Creating, editing and deleting affect only that provider collection. The open view refreshes every minute while idle. Use **… → Refresh** to check immediately. Changes require connectivity. Glass Mail keeps the connection credentials encrypted and reads the remote entries on demand. File imports and recipient suggestions use the local collection.
+4. In Calendar check the connected collections and choose a destination in the event editor. In Contacts choose an address book from the list selector. Creating, editing and deleting affect only that provider collection. The open view refreshes every minute while idle. Use **… → Refresh** to check immediately. Changes require connectivity. Glass Mail keeps the connection credentials encrypted and reads the remote entries on demand. File imports and recipient suggestions use the local collection.
 5. Use **Disconnect** to remove the saved link and credentials. Provider entries remain intact. To rotate a password, connect the same collection again with the replacement password.
 
 When an entry changes elsewhere, cancel the edit, refresh and review the latest version before retrying. Glass Mail requires a strong ETag for remote edits and deletions. A provider that omits it may still allow browsing. Remote collection responses are limited to 16 MiB. Single writes and hosted device requests are limited to 1 MiB. Use the provider’s own tools for complex recurrence exceptions, meeting scheduling, tasks or unsupported fields. The web editor skips entries it cannot interpret and reports the count.
 
 ### Reverse proxy and diagnostics
+
+For [RFC 6764](https://www.rfc-editor.org/rfc/rfc6764.html) discovery, publish `_caldavs._tcp` and `_carddavs._tcp` as SRV records with priority 0, weight 1 and port 443. Point both at the HTTPS hostname serving DAV. Glass DMS proposes these records in domain setup for GoDaddy and Cloudflare. If this hostname differs from `MAIL_HOST`, set `GLASS_DAV_HOST` on the native webmail container and recreate it before previewing DNS. Older installations may need to add this variable to their Compose environment. Review the preview before applying. No change to MX is necessary.
 
 Publish the webmail service over HTTPS. Forward `/dav/`, `/.well-known/caldav` and `/.well-known/carddav` to the same Glass DMS service. Preserve the Authorization, Depth, If-Match and If-None-Match headers. Allow OPTIONS, PROPFIND, REPORT, GET, HEAD, PUT and DELETE. Keep these requests out of shared caches and disable request-body logging.
 

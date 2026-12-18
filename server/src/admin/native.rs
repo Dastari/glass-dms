@@ -198,12 +198,29 @@ fn records(domain: &str, key: &[u8], relay: bool) -> Result<(String, Vec<Value>)
         json!({"type":"TXT","name":format!("glass._domainkey.{domain}"),"content":format!("\"v=DKIM1; k=rsa; p=\" {chunks}")}),
         json!({"type":"TXT","name":format!("_dmarc.{domain}"),"content":"\"v=DMARC1; p=none\""}),
     ];
-    let mut services = vec![("imaps", 993), ("submissions", 465), ("submission", 587)];
+    let dav_host = std::env::var("GLASS_DAV_HOST")
+        .ok()
+        .filter(|h| !h.trim().is_empty())
+        .unwrap_or_else(|| hostname.clone());
+    let dav_host = idna::domain_to_ascii_strict(dav_host.trim().trim_end_matches('.'))
+        .map_err(|_| anyhow::anyhow!("Invalid DAV hostname"))?;
+    let mut services = vec![
+        ("imaps", 993),
+        ("submissions", 465),
+        ("submission", 587),
+        ("caldavs", 443),
+        ("carddavs", 443),
+    ];
     if engine::discovery::pop3() {
         services.push(("pop3s", 995));
     }
     for (service, port) in services {
-        rows.push(json!({"type":"SRV","name":format!("_{service}._tcp.{domain}"),"data":{"priority":0,"weight":1,"port":port,"target":hostname}}));
+        let target = if matches!(service, "caldavs" | "carddavs") {
+            &dav_host
+        } else {
+            &hostname
+        };
+        rows.push(json!({"type":"SRV","name":format!("_{service}._tcp.{domain}"),"data":{"priority":0,"weight":1,"port":port,"target":target}}));
     }
     for alias in ["autodiscover", "autoconfig"] {
         rows.push(json!({"type":"CNAME","name":format!("{alias}.{domain}"),"content":hostname,"proxied":false}));
@@ -216,7 +233,10 @@ fn records(domain: &str, key: &[u8], relay: bool) -> Result<(String, Vec<Value>)
             let value = match kind {
                 "SRV" => format!(
                     "{} {} {} {}.",
-                    data["priority"], data["weight"], data["port"], hostname
+                    data["priority"],
+                    data["weight"],
+                    data["port"],
+                    field(data, "target")
                 ),
                 "MX" => format!("{} {hostname}.", r["priority"]),
                 "CNAME" => format!("{hostname}."),

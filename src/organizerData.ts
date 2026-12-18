@@ -1,6 +1,8 @@
 import ICAL from "ical.js";
 export type Kind = "contact" | "event";
 export type Item = {
+  calendarSource?: string;
+  calendarColor?: string;
   davRaw?: string;
   davPath?: string;
   davTag?: string;
@@ -274,6 +276,14 @@ export function addDays(key: string, delta: number) {
     .toISOString()
     .slice(0, 10);
 }
+export const palette = [
+  "#3286ed",
+  "#37aa62",
+  "#ea4778",
+  "#a270ed",
+  "#e59225",
+  "#23a7a9",
+];
 export const colors = ["Blue", "Green", "Rose", "Purple", "Orange", "Teal"];
 // Only expand the visible range. Include a series that started before the grid
 // and retain its original record for editing, sharing and deletion.
@@ -301,16 +311,9 @@ export function calendarEvents(items: Item[], days: string[]) {
         cursor = prior;
       }
     }
-    const palette = [
-      "#3286ed",
-      "#37aa62",
-      "#ea4778",
-      "#a270ed",
-      "#e59225",
-      "#23a7a9",
-    ];
     const color =
       palette[colors.indexOf(item.color || "")] ??
+      item.calendarColor ??
       palette[
         Array.from(item.id).reduce((sum, c) => sum + c.charCodeAt(0), 0) %
           palette.length
@@ -318,7 +321,11 @@ export function calendarEvents(items: Item[], days: string[]) {
     return starts.flatMap((start) => {
       return [
         {
-          id: item.id + "@" + start,
+          id:
+            (item.calendarSource ? item.calendarSource + ":" : "") +
+            item.id +
+            "@" +
+            start,
           item,
           occurrence: start,
           title: item.name,
@@ -385,6 +392,7 @@ export function encode(kind: Kind, items: Item[]) {
       );
       put("description", i.notes);
       put("location", i.location);
+      put("categories", i.group);
       if (i.repeat) {
         const rule = ICAL.Recur.fromString(
           "FREQ=" +
@@ -489,6 +497,7 @@ export function decode(kind: Kind, text: string): Item[] {
       start: local(start),
       end: local(end),
       location: e.location,
+      group: read("categories"),
       notes: e.description,
       repeat: repeats.find(
         (r) =>
@@ -545,7 +554,12 @@ export function writeResource(kind: Kind, item: Item) {
     if (next) before.addProperty(next);
   }
   const keys: Partial<Record<keyof Item, string>> = calendar
-    ? { name: "summary", notes: "description", location: "location" }
+    ? {
+        name: "summary",
+        notes: "description",
+        location: "location",
+        group: "categories",
+      }
     : {
         name: "fn",
         notes: "note",

@@ -4,7 +4,7 @@ import { useTabTitle } from "./tabTitle";
 import { MailLogo } from "./MailLogo";
 import { AppearanceProvider } from "glass-ux/appearance";
 import { loadSession } from "./accountAppearance";
-import { lazy, Suspense, useState, useEffect } from "react";
+import { lazy, Suspense, useDeferredValue, useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
   useLocation,
@@ -115,7 +115,8 @@ function App() {
   );
 }
 function Screen({ session }: { session: UseQueryResult<Session> }) {
-  const path = useLocation({ select: (l) => l.pathname });
+  // Keep the last committed page visible while a new route's split bundle loads.
+  const path = useDeferredValue(useLocation({ select: (l) => l.pathname }));
   const navigate = useNavigate();
   const [appearance, setAppearance] = useState(false);
   useEffect(() => {
@@ -196,20 +197,14 @@ function Screen({ session }: { session: UseQueryResult<Session> }) {
       </main>
     );
   if (session.data) {
-    if (path === "/admin") {
-      const close = () => void navigate({ to: "/" });
-      return session.data.admin ? (
-        <Suspense fallback={<Spinner label="Opening administration" />}>
-          <Admin session={session.data} close={close} />
-        </Suspense>
-      ) : (
-        <main className="splash">
-          <Notice>Administrator access required.</Notice>
-          <Button onClick={close}>Back to Mail</Button>
-        </main>
-      );
-    }
-    const View = session.data.protocol === "account" ? MailboxSetup : Workspace;
+    const close = () => void navigate({ to: "/" });
+    const logout = async () => {
+      await api("logout", {});
+      await forgetMail();
+      localStorage.setItem("glass-session", crypto.randomUUID());
+      client.clear();
+      location.reload();
+    };
     return (
       <Suspense
         fallback={
@@ -218,16 +213,30 @@ function Screen({ session }: { session: UseQueryResult<Session> }) {
           </main>
         }
       >
-        <View
-          session={session.data}
-          logout={async () => {
-            await api("logout", {});
-            await forgetMail();
-            localStorage.setItem("glass-session", crypto.randomUUID());
-            client.clear();
-            location.reload();
-          }}
-        />
+        {path === "/admin" ? (
+          session.data.admin ? (
+            <Admin session={session.data} close={close} />
+          ) : (
+            <main className="splash">
+              <Notice>Administrator access required.</Notice>
+              <Button onClick={close}>Back to Mail</Button>
+            </main>
+          )
+        ) : session.data.protocol === "account" ? (
+          <MailboxSetup session={session.data} logout={logout} />
+        ) : (
+          <Workspace
+            session={session.data}
+            logout={logout}
+            tool={
+              path === "/calendar"
+                ? "event"
+                : path === "/contacts"
+                  ? "contact"
+                  : undefined
+            }
+          />
+        )}
       </Suspense>
     );
   }

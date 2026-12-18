@@ -93,6 +93,24 @@ def test():
         finally:
             web("preferences", action="app-password-revoke", id=device["id"])
         dav("PROPFIND", "", 401)
+        auth = b64encode((local.address + ":" + json.loads(local.ADMIN.read_text())["secret"]).encode()).decode()
+        dav("PROPFIND", collection, 207, Depth="0")
+        if kind == "event":
+            # Check Glass-created categories in the actual calendar served to devices.
+            new["group"] = "Household"
+            rows = web("organizer", action="save", kind=kind, items=[new])
+            item = next(i for i in rows if i["id"] == uid)
+            try:
+                report_body = f'<c:calendar-query xmlns:c="{ns}" xmlns:d="DAV:"><d:prop><c:calendar-data/></d:prop></c:calendar-query>'
+                report_xml = dav("REPORT", collection, 207, report_body)[0]
+                assert "CATEGORIES:Household" in report_xml
+            finally:
+                web("organizer", action="delete", kind=kind, id=uid, tag=item["davTag"])
+        try:
+            web("dav", action="endpoint", kind=kind)
+            raise AssertionError("hosted mailbox accepted external discovery")
+        except HTTPError as e:
+            assert e.code == 400
         print(scope, "discovery, scope, round trip, conflicts and revocation passed")
 
 

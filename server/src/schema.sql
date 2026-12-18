@@ -55,6 +55,8 @@ CREATE TABLE IF NOT EXISTS send_preferences(
 
 CREATE TABLE IF NOT EXISTS swipe_preferences(email TEXT PRIMARY KEY, actions TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS folder_mapping(account TEXT PRIMARY KEY, mapping TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS calendar_categories(
+ account TEXT NOT NULL, name TEXT NOT NULL COLLATE NOCASE, color TEXT NOT NULL, PRIMARY KEY(account,name));
 CREATE TABLE IF NOT EXISTS organizer(account TEXT, kind TEXT, id TEXT, data TEXT NOT NULL, PRIMARY KEY(account,kind,id));
 CREATE TABLE IF NOT EXISTS inbox_badge(account TEXT PRIMARY KEY, unread INTEGER NOT NULL);
 

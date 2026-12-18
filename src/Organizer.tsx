@@ -1,3 +1,5 @@
+import { CalendarList, useCalendars } from "./CalendarList";
+import { OrganizerSplit } from "./OrganizerSplit";
 import { useState, useRef, useMemo, useEffect, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
@@ -5,7 +7,7 @@ import { Dialog } from "glass-ux/dialog";
 import { Panel } from "glass-ux/surface";
 import { Button } from "glass-ux/button";
 import { Field } from "glass-ux/field";
-import { Input, SearchField } from "glass-ux/input";
+import { Input } from "glass-ux/input";
 import { Select } from "glass-ux/select";
 import { Checkbox } from "glass-ux/checkbox";
 import { Notice } from "glass-ux/notice";
@@ -14,6 +16,7 @@ import {
   PanelLeft,
   UserRoundPlus,
   Ellipsis,
+  FileUp,
   Plus,
   Share2,
   Settings,
@@ -131,9 +134,30 @@ export default function Organizer({
     refetchOnWindowFocus: !edit,
     retry: false,
   });
-  const { entries, skipped } = useMemo(
+  // Keep the grid and list stable for quick reads. Only show inline progress
+  // if the selected collection is taking a while to respond.
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    if (!list.isPending) return;
+    const timer = window.setTimeout(() => setSlow(true), 300);
+    return () => window.clearTimeout(timer);
+  }, [source, list.isPending]);
+  const loading = !list.isPending ? "ready" : slow ? "loading" : "pending";
+  const { entries: localEntries, skipped } = useMemo(
     () => readCollection(kind, list.data ?? []),
     [list.data, kind],
+  );
+  const calendars = useCalendars(
+    calendar,
+    localEntries,
+    collections,
+    !!edit || busy,
+    session.primaryEmail,
+  );
+  const entries = calendar ? calendars.entries : localEntries;
+  const calendarList = calendar && (
+    <CalendarList model={calendars} owner={session.primaryEmail} />
   );
   const card =
     !calendar && !remote && session.native
@@ -196,9 +220,14 @@ export default function Organizer({
     }
   }
   function createEvent(slot?: SchedulerSlot) {
+    const initial =
+      calendars.choices.find((c) => calendars.visible(c.id)) ??
+      calendars.choices[0];
     openEditor({
       id: crypto.randomUUID(),
       name: "",
+      calendarSource: initial.source,
+      group: initial.group,
       allDay: slot?.allDay ?? false,
       start: slot ? local(slot.start) : date + "T09:00",
       end: slot?.days
@@ -218,7 +247,10 @@ export default function Organizer({
   }
   const existing =
     !!edit &&
-    (edit.davTag !== undefined || entries.some((i) => i.id === edit.id));
+    (edit.davTag !== undefined ||
+      entries.some(
+        (i) => i.id === edit.id && i.calendarSource === edit.calendarSource,
+      ));
   async function save(items: Item[], remove = false, split = false) {
     wait(true);
     fail("");
@@ -252,32 +284,48 @@ export default function Organizer({
         set(undefined);
         return;
       }
+      const destination = calendar ? (edit?.calendarSource ?? "local") : source;
+      const provider = destination !== "local";
+      const destinationKey = ["organizer", kind, destination];
       const action = remove ? "delete" : "save";
       const raw =
-        !remove && (remote || first.davRaw)
+        !remove && (provider || first.davRaw)
           ? writeResource(kind, first)
           : undefined;
       let rows: Item[];
-      await client.cancelQueries({ queryKey: key });
-      if (remote) {
+      await client.cancelQueries({ queryKey: destinationKey });
+      if (provider) {
         if (!split && items.length !== 1)
           throw Error("Import files into Glass Mail first.");
         await api("dav", {
           action,
-          source,
+          source: destination,
           kind,
           raw,
           additional: split && items[1] ? encode(kind, [items[1]]) : undefined,
           path: first.davPath,
           tag: first.davTag,
         });
-        rows = readCollection(kind, (await list.refetch()).data ?? []).entries;
+        await client.invalidateQueries({ queryKey: destinationKey });
+        rows = readCollection(
+          kind,
+          client.getQueryData<Item[]>(destinationKey) ?? [],
+        ).entries;
       } else {
         const result = await api<Item[]>("organizer", {
           kind,
           action,
           split,
-          items: items.map(({ davRaw, davPath, davTag, ...data }) => data),
+          items: items.map(
+            ({
+              davRaw,
+              davPath,
+              davTag,
+              calendarSource,
+              calendarColor,
+              ...data
+            }) => data,
+          ),
           tag: first.davTag,
           raw,
           id: first.id,
@@ -285,6 +333,11 @@ export default function Organizer({
         client.setQueryData(key, result);
         rows = readCollection(kind, result).entries;
       }
+      if (calendar && !remove && edit)
+        calendars.show(
+          provider ? destination : "local:" + (edit.group ?? ""),
+          true,
+        );
       if (!calendar)
         void client.invalidateQueries({ queryKey: ["recipient-history"] });
       if (calendar && !remove && (!series || !existing))
@@ -435,6 +488,34 @@ export default function Organizer({
       />
     </div>
   );
+  const results = calendar && search && (
+    <section className="book-results">
+      {loading === "ready" && !filtered.length && <p>No matches</p>}
+      {filtered
+        .sort((a, b) => a.start!.localeCompare(b.start!))
+        .map((i) => (
+          <button
+            key={JSON.stringify([i.calendarSource, i.id])}
+            onClick={() => {
+              showSheet(false);
+              openEditor(i);
+            }}
+          >
+            <strong>{i.name}</strong>
+            <small>
+              {[
+                i.start!.slice(0, 10),
+                i.allDay ? "All day" : i.start!.slice(11),
+                i.repeat,
+                i.location,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </small>
+          </button>
+        ))}
+    </section>
+  );
   const drawer = (
     <aside className="mail-nav book-nav" inert={!!edit}>
       <DrawerTools
@@ -451,15 +532,23 @@ export default function Organizer({
         }}
       />
       {calendar ? (
-        <Upcoming
-          key={source}
-          entries={entries}
-          loading={list.isPending}
-          open={(item, occurrence) => {
-            showSheet(false);
-            openEditor(item, occurrence);
-          }}
-        />
+        <>
+          {calendarList}
+          <ListSearch label="Search Calendar" value={search} change={find} />
+          {results || (
+            <Upcoming
+              key={source}
+              entries={entries}
+              loading={
+                calendars.loading && !entries.length ? "pending" : loading
+              }
+              open={(item, occurrence) => {
+                showSheet(false);
+                openEditor(item, occurrence);
+              }}
+            />
+          )}
+        </>
       ) : (
         <ContactLists
           entries={entries}
@@ -487,7 +576,8 @@ export default function Organizer({
         render={
           <Button
             icon={<Ellipsis />}
-            className="book-options"
+            className="icon"
+            size="sm"
             variant="ghost"
             aria-label={title + " options"}
           />
@@ -512,6 +602,14 @@ export default function Organizer({
             >
               {calendar ? "Contacts" : "Calendar"}
             </Menu.Item>
+            {calendar && (
+              <Menu.Item
+                icon={<CalendarDays />}
+                onClick={() => showSheet(true)}
+              >
+                Calendars
+              </Menu.Item>
+            )}
             <Menu.Item icon={<Settings />} onClick={() => openSettings()}>
               {title} settings
             </Menu.Item>
@@ -523,12 +621,13 @@ export default function Organizer({
           disabled={busy || list.isFetching}
           onClick={() => {
             fail("");
+            if (calendar) calendars.refresh();
             void list.refetch();
           }}
         >
           Refresh
         </Menu.Item>
-        {!remote && (
+        {!remote && (!calendar || phone) && (
           <Menu.Item disabled={busy} onClick={() => input.current?.click()}>
             Import {calendar ? "ICS" : "vCard"}
           </Menu.Item>
@@ -539,29 +638,19 @@ export default function Organizer({
       </Menu.Popup>
     </Menu.Root>
   );
-  const create =
-    calendar && !phone ? (
-      <Button
-        variant="primary"
-        icon={<Plus />}
-        disabled={busy}
-        onClick={() => createEvent()}
-      >
-        New event
-      </Button>
-    ) : (
-      <IconButton
-        name={"New " + kind}
-        disabled={busy}
-        onClick={() =>
-          calendar
-            ? createEvent()
-            : openEditor({ id: crypto.randomUUID(), name: "", group })
-        }
-      >
-        {calendar ? <Plus /> : <UserRoundPlus />}
-      </IconButton>
-    );
+  const create = (
+    <IconButton
+      name={"New " + kind}
+      disabled={busy}
+      onClick={() =>
+        calendar
+          ? createEvent()
+          : openEditor({ id: crypto.randomUUID(), name: "", group })
+      }
+    >
+      {calendar ? <Plus /> : <UserRoundPlus />}
+    </IconButton>
+  );
   const deleteButton = edit && existing && (
     <Button
       variant="ghost"
@@ -655,6 +744,32 @@ export default function Organizer({
         {field("name", calendar ? "Title" : "Name", "text", true)}
         {calendar ? (
           <>
+            <Field label="Calendar">
+              <Select
+                aria-label="Calendar"
+                disabled={existing && edit.calendarSource !== "local"}
+                value={
+                  edit.calendarSource === "local"
+                    ? "local:" + (edit.group ?? "")
+                    : edit.calendarSource
+                }
+                options={calendars.choices
+                  .filter((c) => !existing || c.source === edit.calendarSource)
+                  .map((c) => ({
+                    label: c.label + " · " + c.email,
+                    value: c.id,
+                  }))}
+                onValueChange={(id) => {
+                  const choice = calendars.choices.find((c) => c.id === id);
+                  if (choice)
+                    set({
+                      ...edit,
+                      calendarSource: choice.source,
+                      group: choice.group,
+                    });
+                }}
+              />
+            </Field>
             <Checkbox
               checked={!!edit.allDay}
               onCheckedChange={(v) => set({ ...edit, allDay: !!v })}
@@ -707,6 +822,160 @@ export default function Organizer({
       </form>
     </>
   );
+  const main = (
+    <div className="book-main">
+      {phone && <div className="phone-edge" aria-hidden {...edge} />}
+      {calendar && phone && (
+        <ListSearch
+          label="Search Calendar"
+          value={search}
+          change={find}
+          leading={options}
+          trailing={create}
+        />
+      )}
+      <input
+        hidden
+        type="file"
+        ref={input}
+        accept={calendar ? ".ics" : ".vcf"}
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          if (!f) return;
+          try {
+            if (f.size > 4000000)
+              throw Error("Choose a file smaller than 4 MB.");
+            const items = decode(kind, await f.text());
+            if (
+              await confirm({
+                title: "Import " + items.length + " entries?",
+                description:
+                  "Entries with matching identifiers will be updated.",
+                confirmLabel: "Import",
+              })
+            )
+              await save(items);
+          } catch (err) {
+            fail((err as Error).message);
+          }
+        }}
+      />
+      {calendar &&
+        calendars.errors.map((message, i) => (
+          <Notice key={i} tone="danger">
+            {message}
+          </Notice>
+        ))}
+      {skipped + calendars.skipped > 0 && (
+        <Notice>
+          {skipped + calendars.skipped} unsupported{" "}
+          {skipped + calendars.skipped === 1 ? "entry was" : "entries were"}{" "}
+          skipped. The originals are unchanged.
+        </Notice>
+      )}
+      {sources.error && <Notice tone="danger">{sources.error.message}</Notice>}
+      {((!edit && error) || list.error) && (
+        <Notice tone="danger">{error || list.error?.message}</Notice>
+      )}
+      {calendar ? (
+        phone && results ? (
+          results
+        ) : (
+          <Scheduler
+            aria-label="Calendar"
+            actions={
+              !phone && (
+                <>
+                  {sidebarButton && (
+                    <div className="calendar-sidebar">{sidebarButton}</div>
+                  )}
+                  <div className="calendar-actions">
+                    {options}
+                    {!remote && (
+                      <IconButton
+                        name="Import ICS"
+                        disabled={busy}
+                        onClick={() => input.current?.click()}
+                      >
+                        <FileUp />
+                      </IconButton>
+                    )}
+                    {create}
+                  </div>
+                </>
+              )
+            }
+            events={events}
+            date={date}
+            onDateChange={setDate}
+            views={["day", "week", "month", "agenda"]}
+            view={view}
+            onViewChange={setView}
+            weekStartsOn={7}
+            loading={loading === "loading"}
+            onEventClick={(event) => openEditor(event.item, event.occurrence)}
+            onSlotSelect={(slot, details) => {
+              details.clearSelection();
+              createEvent(slot);
+            }}
+          />
+        )
+      ) : (
+        <Contacts
+          key={source}
+          loading={loading}
+          phone={phone}
+          options={options}
+          create={create}
+          searchBar={
+            <ListSearch
+              label="Search Contacts"
+              value={search}
+              change={(value) => {
+                find(value);
+                select(undefined);
+              }}
+              leading={phone ? options : sidebarButton}
+              trailing={phone && create}
+            />
+          }
+          collection={collection}
+          editingId={edit?.id}
+          editor={
+            edit && (
+              <ContactEditor
+                title={editTitle}
+                name={edit.name}
+                busy={busy}
+                phone={phone}
+                cancel={cancel}
+                remove={deleteButton}
+              >
+                {editForm}
+              </ContactEditor>
+            )
+          }
+          card={
+            card &&
+            !group &&
+            (matches(card) || "my card".includes(search.toLowerCase()))
+              ? card
+              : undefined
+          }
+          photo={profile?.photo}
+          entries={entries}
+          matching={filtered}
+          group={group}
+          selected={selected}
+          select={select}
+          edit={openEditor}
+          write={write}
+          share={sendEntry}
+        />
+      )}
+    </div>
+  );
   return (
     <main className="organizer" aria-label={title}>
       {phone ? (
@@ -724,184 +993,42 @@ export default function Organizer({
       ) : (
         <AppBar app={kind} appearance={appearance} account={account} />
       )}
-      {phone && calendar && collection}
       <Content className="organizer-panel">
-        {desktop ? (
-          !collapsed && drawer
-        ) : phone && calendar ? null : (
-          <Sheet.Root open={sheet} side="left" onOpenChange={showSheet}>
-            <Sheet.Popup
-              size="sm"
-              className="mailbox-sheet"
-              aria-label={drawerLabel}
-            >
-              {drawer}
-            </Sheet.Popup>
-          </Sheet.Root>
+        {desktop && !collapsed ? (
+          <OrganizerSplit drawer={drawer} label={drawerLabel}>
+            {main}
+          </OrganizerSplit>
+        ) : (
+          <>
+            {!desktop && (
+              <Sheet.Root open={sheet} side="left" onOpenChange={showSheet}>
+                <Sheet.Popup
+                  size="sm"
+                  className="mailbox-sheet"
+                  aria-label={phone && calendar ? "Calendars" : drawerLabel}
+                >
+                  {phone && calendar ? (
+                    <aside className="mail-nav book-nav">
+                      <div className="nav-tools">
+                        <strong>Calendars</strong>
+                        <Button
+                          variant="ghost"
+                          onClick={() => showSheet(false)}
+                        >
+                          Done
+                        </Button>
+                      </div>
+                      {calendarList}
+                    </aside>
+                  ) : (
+                    drawer
+                  )}
+                </Sheet.Popup>
+              </Sheet.Root>
+            )}
+            {main}
+          </>
         )}
-        <div className="book-main">
-          {phone && <div className="phone-edge" aria-hidden {...edge} />}
-          {calendar &&
-            (phone ? (
-              <ListSearch
-                label="Search Calendar"
-                value={search}
-                change={find}
-                leading={options}
-                trailing={create}
-              />
-            ) : (
-              <div className="book-tools">
-                {sidebarButton}
-                {collection}
-                <div className="book-search">
-                  <SearchField
-                    aria-label="Search Calendar"
-                    onClear={() => find("")}
-                    placeholder="Search calendar"
-                    value={search}
-                    onChange={(e) => find(e.target.value)}
-                  />
-                </div>
-                {options}
-                {create}
-              </div>
-            ))}
-          <input
-            hidden
-            type="file"
-            ref={input}
-            accept={calendar ? ".ics" : ".vcf"}
-            onChange={async (e) => {
-              const f = e.target.files?.[0];
-              e.target.value = "";
-              if (!f) return;
-              try {
-                if (f.size > 4000000)
-                  throw Error("Choose a file smaller than 4 MB.");
-                const items = decode(kind, await f.text());
-                if (
-                  await confirm({
-                    title: "Import " + items.length + " entries?",
-                    description:
-                      "Entries with matching identifiers will be updated.",
-                    confirmLabel: "Import",
-                  })
-                )
-                  await save(items);
-              } catch (err) {
-                fail((err as Error).message);
-              }
-            }}
-          />
-          {skipped > 0 && (
-            <Notice>
-              {skipped} unsupported{" "}
-              {skipped === 1 ? "entry was" : "entries were"} skipped. The
-              originals are unchanged.
-            </Notice>
-          )}
-          {sources.error && (
-            <Notice tone="danger">{sources.error.message}</Notice>
-          )}
-          {((!edit && error) || list.error) && (
-            <Notice tone="danger">{error || list.error?.message}</Notice>
-          )}
-          {calendar ? (
-            search ? (
-              <section className="book-results">
-                {!filtered.length && <p>No matches</p>}
-                {filtered
-                  .sort((a, b) => a.start!.localeCompare(b.start!))
-                  .map((i) => (
-                    <button key={i.id} onClick={() => openEditor(i)}>
-                      <strong>{i.name}</strong>
-                      <small>
-                        {[
-                          i.start!.slice(0, 10),
-                          i.allDay ? "All day" : i.start!.slice(11),
-                          i.repeat,
-                          i.location,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </small>
-                    </button>
-                  ))}
-              </section>
-            ) : (
-              <Scheduler
-                aria-label="Calendar"
-                events={events}
-                date={date}
-                onDateChange={setDate}
-                views={["day", "week", "month", "agenda"]}
-                view={view}
-                onViewChange={setView}
-                weekStartsOn={7}
-                loading={list.isPending}
-                onEventClick={(event) =>
-                  openEditor(event.item, event.occurrence)
-                }
-                onSlotSelect={(slot, details) => {
-                  details.clearSelection();
-                  createEvent(slot);
-                }}
-              />
-            )
-          ) : (
-            <Contacts
-              key={source}
-              phone={phone}
-              options={options}
-              create={create}
-              searchBar={
-                <ListSearch
-                  label="Search Contacts"
-                  value={search}
-                  change={(value) => {
-                    find(value);
-                    select(undefined);
-                  }}
-                  leading={phone ? options : sidebarButton}
-                  trailing={phone && create}
-                />
-              }
-              collection={collection}
-              editingId={edit?.id}
-              editor={
-                edit && (
-                  <ContactEditor
-                    title={editTitle}
-                    name={edit.name}
-                    busy={busy}
-                    phone={phone}
-                    cancel={cancel}
-                    remove={deleteButton}
-                  >
-                    {editForm}
-                  </ContactEditor>
-                )
-              }
-              card={
-                card &&
-                !group &&
-                (matches(card) || "my card".includes(search.toLowerCase()))
-                  ? card
-                  : undefined
-              }
-              photo={profile?.photo}
-              entries={entries}
-              matching={filtered}
-              group={group}
-              selected={selected}
-              select={select}
-              edit={openEditor}
-              write={write}
-              share={sendEntry}
-            />
-          )}
-        </div>
       </Content>
       {settingsDialog}
       {calendar && edit && (
@@ -921,7 +1048,13 @@ export default function Organizer({
                   variant="ghost"
                   icon={<Share2 />}
                   onClick={() =>
-                    sendEntry(entries.find((i) => i.id === edit.id) ?? edit)
+                    sendEntry(
+                      entries.find(
+                        (i) =>
+                          i.id === edit.id &&
+                          i.calendarSource === edit.calendarSource,
+                      ) ?? edit,
+                    )
                   }
                 >
                   Share

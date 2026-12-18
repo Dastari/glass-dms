@@ -59,11 +59,19 @@ fn access(h: &HeaderMap, path: &str) -> Result<Option<Access>> {
     let Some((email, pass)) = auth.split_once(':') else {
         return Ok(None);
     };
+    let email = engine::canonical(email);
     if !pass.starts_with("gdms_") || pass.len() != 37 {
-        return Ok(None);
+        let Ok((_, independent)) = engine::verify_login(&email, pass) else {
+            return Ok(None);
+        };
+        let protocol = if independent { "account" } else { "imap" };
+        return Ok(Some(Access {
+            owner: format!("[{}, {}, {}]", json!(host()), json!(protocol), json!(email)),
+            calendar: true,
+            contacts: true,
+        }));
     }
     let db = engine::store()?;
-    let email = engine::canonical(email);
     let services = if path.starts_with(BOOK) {
         ["CardDAV", "CalDAV"]
     } else {
@@ -97,7 +105,11 @@ fn access(h: &HeaderMap, path: &str) -> Result<Option<Access>> {
     }
     Ok(None)
 }
-pub async fn serve(req: Request) -> Response {
+pub async fn serve(
+    State(app): State<Arc<App>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    req: Request,
+) -> Response {
     if !engine::enabled() {
         return StatusCode::NOT_FOUND.into_response();
     }
@@ -113,9 +125,17 @@ pub async fn serve(req: Request) -> Response {
         if method == "OPTIONS" {
             return Ok(StatusCode::OK.into_response());
         }
+        if !parts.headers.contains_key(header::AUTHORIZATION) {
+            return Ok(challenge());
+        }
+        let now = Instant::now();
+        if !begin_attempt(&app, addr.ip(), now) {
+            return Ok(StatusCode::TOO_MANY_REQUESTS.into_response());
+        }
         let Some(a) = access(&parts.headers, parts.uri.path())? else {
             return Ok(challenge());
         };
+        finish_attempt(&app, addr.ip(), now);
         let mut path = parts.uri.path().to_string();
         if [ROOT, PRINCIPAL, CAL, BOOK, EVENTS, PEOPLE].contains(&format!("{path}/").as_str()) {
             path.push('/')

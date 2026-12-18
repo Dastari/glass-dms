@@ -239,8 +239,21 @@ pub fn handle(session: &links::Session, d: &Value) -> Result<Response> {
         return Ok(Json(json!(true)).into_response());
     }
     ensure!(matches!(kind, "event" | "contact"));
-    if matches!(action, "discover" | "connect") {
+    if matches!(action, "endpoint" | "discover" | "connect") {
         let target = links::settings_target(session, d)?;
+        if target.remote.is_none() {
+            return Ok(error(
+                400,
+                "Connect provider calendars and contacts from an external mailbox.",
+            ));
+        }
+        if action == "endpoint" {
+            let domain = target.email.rsplit_once('@').context("domain")?.1;
+            let domain = idna::domain_to_ascii_strict(domain)?;
+            let service = if kind == "event" { "caldav" } else { "carddav" };
+            let urls = tokio::runtime::Handle::current().block_on(endpoints(&domain, service));
+            return Ok(Json(urls).into_response());
+        }
         let Ok(url) = Url::parse(field(d, "url")) else {
             return Ok(error(400, "Enter an HTTPS DAV URL."));
         };
@@ -394,4 +407,94 @@ pub fn handle(session: &links::Session, d: &Value) -> Result<Response> {
             "The provider declined this change. Check write access to the collection.",
         ),
     })
+}
+
+// RFC 6764. Suggestions only. Users confirm the host before supplying credentials.
+async fn endpoints(domain: &str, service: &str) -> Vec<String> {
+    use mail_auth::hickory_resolver::{TokioResolver, proto::rr::RData};
+    let fallback = format!("https://{domain}/.well-known/{service}");
+    let lookup = async {
+        let resolver = TokioResolver::builder_tokio().ok()?.build().ok()?;
+        let name = format!("_{service}s._tcp.{domain}.");
+        let (srv, txt) = tokio::join!(resolver.srv_lookup(name.clone()), resolver.txt_lookup(name));
+        let path = txt
+            .ok()
+            .and_then(|r| {
+                r.answers().iter().find_map(|a| {
+                    if let RData::TXT(t) = &a.data {
+                        t.to_string()
+                            .strip_prefix("path=/")
+                            .map(|s| format!("/{s}"))
+                    } else {
+                        None
+                    }
+                })
+            })
+            .unwrap_or_else(|| format!("/.well-known/{service}"));
+        service_urls(
+            srv.ok()?.answers().iter().filter_map(|a| match &a.data {
+                RData::SRV(s) => Some(s),
+                _ => None,
+            }),
+            &path,
+        )
+    };
+    tokio::time::timeout(Duration::from_secs(6), lookup)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| vec![fallback])
+}
+
+use mail_auth::hickory_resolver::proto::rr::rdata::SRV;
+fn service_urls<'a>(records: impl Iterator<Item = &'a SRV>, path: &str) -> Option<Vec<String>> {
+    let mut targets = Vec::new();
+    for s in records {
+        if s.target.is_root() {
+            return Some(Vec::new());
+        }
+        let host = s.target.to_utf8();
+        let Ok(mut url) = Url::parse(&format!(
+            "https://{}:{}",
+            host.trim_end_matches('.'),
+            s.port
+        )) else {
+            continue;
+        };
+        url.set_path(path);
+        targets.push((s.priority, s.weight, url.to_string()));
+    }
+    targets.sort_by_key(|x| x.0);
+    let mut urls = Vec::new();
+    while let Some(first) = targets.first() {
+        let n = targets.partition_point(|v| v.0 == first.0);
+        let mut total = 0;
+        let mut pick = 0;
+        for (i, (_, weight, _)) in targets[..n].iter().enumerate() {
+            total += u64::from(*weight);
+            if total > 0 && Uuid::new_v4().as_u128() as u64 % total < u64::from(*weight) {
+                pick = i
+            }
+        }
+        urls.push(targets.remove(pick).2);
+    }
+    (!urls.is_empty()).then_some(urls)
+}
+
+#[test]
+fn dav_service_priority_and_path() {
+    let servers = [
+        SRV::new(10, 1, 443, "backup.example.org.".parse().unwrap()),
+        SRV::new(0, 1, 8443, "dav.example.org.".parse().unwrap()),
+    ];
+    assert_eq!(
+        service_urls(servers.iter(), "/dav/").unwrap(),
+        [
+            "https://dav.example.org:8443/dav/",
+            "https://backup.example.org/dav/"
+        ]
+    );
+    let unavailable = SRV::new(0, 0, 0, ".".parse().unwrap());
+    assert_eq!(service_urls([&unavailable].into_iter(), "/"), Some(vec![]));
+    assert_eq!(service_urls([].into_iter(), "/"), None);
 }

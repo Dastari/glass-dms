@@ -1,3 +1,4 @@
+import { mailLayout as desktop, mailLayoutKey } from "./OrganizerSplit";
 import { OutboxMessage, OutboxRows, queueKey } from "./Outbox";
 import { SendHorizontal } from "lucide-react";
 import { useBadge } from "./useBadge";
@@ -5,7 +6,7 @@ import { SwipeRow, usePhone, usePhoneViewport, useSwipe } from "./MobileMail";
 import { ChevronLeft, ChevronUp } from "lucide-react";
 import { PullRefresh } from "./PullRefresh";
 import { useInboxNotifications, useNotificationInbox } from "./Notifications";
-import { useLocation, useNavigate, useBlocker } from "@tanstack/react-router";
+import { useNavigate, useBlocker } from "@tanstack/react-router";
 import { usePrepareUpdate } from "./pwa";
 import { useUndoSend } from "./useUndoSend";
 import { ReactionBar, ReactionPicker, useReactions } from "./Reactions";
@@ -508,13 +509,6 @@ const panes = createContext<Record<string, ReactNode>>({});
 function MailPanel({ id }: { id: string }) {
   return useContext(panes)[id];
 }
-const desktop = layoutOf(
-  row(
-    sized(stack("nav"), 16),
-    sized(stack("list"), 26),
-    sized(stack("reader"), 58),
-  ),
-);
 const wide = window.matchMedia("(min-width: 901px)");
 function watchSize(cb: () => void) {
   wide.addEventListener("change", cb);
@@ -563,9 +557,11 @@ function stamp(t: number, full = false) {
 const label = (address: string) =>
   address.split("<")[0].trim().replace(/^"|"$/g, "") || address;
 export function Workspace({
+  tool,
   session,
   logout,
 }: {
+  tool?: "contact" | "event";
   session: Session;
   logout: () => Promise<void>;
 }) {
@@ -576,14 +572,6 @@ export function Workspace({
     void processMail(scope);
   }
   const routeTo = useNavigate();
-  const tool = useLocation({
-    select: ({ pathname }) =>
-      pathname === "/calendar"
-        ? "event"
-        : pathname === "/contacts"
-          ? "contact"
-          : undefined,
-  });
   function switchApp(next?: "contact" | "event") {
     void routeTo({
       to:
@@ -2515,41 +2503,39 @@ export function Workspace({
   );
   if (tool)
     return (
-      <Suspense fallback={<Spinner label="Opening" />}>
-        <Organizer
-          key={tool}
-          session={session}
-          desktop={desktopMode}
-          phone={phone}
-          account={accountMenu}
-          appearance={() => setSettings("appearance")}
-          settingsDialog={settingsDialog}
-          openSettings={() =>
-            setSettings(tool === "event" ? "calendar" : "contacts")
-          }
-          switchApp={switchApp}
-          kind={tool}
-          write={(email) => {
-            void navigate(() => {
-              switchApp();
-              setNav(false);
-              setDraft({ ...newDraft(), To: email });
-            });
-          }}
-          share={(title, file) => {
-            void navigate(async () => {
-              const d = { ...newDraft(), Subject: title };
-              const form = new FormData();
-              form.append("files", file);
-              await api("drafts", d);
-              await api("draft-files?draft=" + encodeURIComponent(d.id), form);
-              switchApp();
-              setNav(false);
-              setDraft({ ...d, updatedAt: Date.now() });
-            });
-          }}
-        />
-      </Suspense>
+      <Organizer
+        key={tool}
+        session={session}
+        desktop={desktopMode}
+        phone={phone}
+        account={accountMenu}
+        appearance={() => setSettings("appearance")}
+        settingsDialog={settingsDialog}
+        openSettings={() =>
+          setSettings(tool === "event" ? "calendar" : "contacts")
+        }
+        switchApp={switchApp}
+        kind={tool}
+        write={(email) => {
+          void navigate(() => {
+            switchApp();
+            setNav(false);
+            setDraft({ ...newDraft(), To: email });
+          });
+        }}
+        share={(title, file) => {
+          void navigate(async () => {
+            const d = { ...newDraft(), Subject: title };
+            const form = new FormData();
+            form.append("files", file);
+            await api("drafts", d);
+            await api("draft-files?draft=" + encodeURIComponent(d.id), form);
+            switchApp();
+            setNav(false);
+            setDraft({ ...d, updatedAt: Date.now() });
+          });
+        }}
+      />
     );
   const contents = {
     nav: (
@@ -3746,9 +3732,7 @@ export function Workspace({
             <panes.Provider value={contents}>
               <PaneLayout
                 key={String(collapsed)}
-                storageKey={
-                  collapsed ? "glass-mail-two" : "glass-mail-three-v2"
-                }
+                storageKey={collapsed ? "glass-mail-two" : mailLayoutKey}
                 locked
                 chrome="flush"
                 collapseBelow="0rem"

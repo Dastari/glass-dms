@@ -147,6 +147,9 @@ pub fn raw(kind: &str, item: &Value) -> Result<String> {
         }
     }
     if event {
+        if !field(item, "group").is_empty() {
+            lines.push(format!("CATEGORIES:{}", esc(field(item, "group"))));
+        }
         let all = item["allDay"] == true;
         for (k, label) in [("start", "DTSTART"), ("end", "DTEND")] {
             let mut dt = chrono::NaiveDateTime::parse_from_str(field(item, k), "%Y-%m-%dT%H:%M")?;

@@ -92,7 +92,7 @@ async function checkLayout(kind, mobile = false) {
       .locator(
         mobile || kind === "contact"
           ? ".organizer .search-line"
-          : ".book-tools",
+          : ".fa-sch-head",
       )
       .evaluate((el) => el.scrollWidth <= el.clientWidth),
   );
@@ -218,6 +218,25 @@ try {
     await checkLayout(kind);
     assert.deepEqual(await surfaces(true), mailSurfaces, kind);
     if (kind === "event") {
+      const search = page.getByLabel("Search Calendar", { exact: true });
+      const upcomingTitle = page.locator(".upcoming h3");
+      const field = await search.boundingBox();
+      assert.ok(
+        field.y + field.height <= (await upcomingTitle.boundingBox()).y,
+      );
+      await search.fill(name);
+      await page
+        .locator(".book-nav .book-results button")
+        .filter({ hasText: name })
+        .click();
+      assert.equal(
+        await dlg.getByLabel("Title", { exact: true }).inputValue(),
+        name,
+      );
+      await button("Cancel").click();
+      await search.fill("");
+      await button("Next 30 days").click();
+      await button("Back to today").click();
       for (const view of ["Day", "Week", "Agenda", "Month"]) {
         await page
           .locator(".fa-sch-views")

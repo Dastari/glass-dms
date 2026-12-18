@@ -89,6 +89,34 @@ pub fn handle(user: &User, d: &Value) -> Result<Response> {
     let id = field(d, "id");
     ensure!(matches!(kind, "contact" | "event"));
     match field(d, "action") {
+        "categories" | "category-add" if kind == "event" => {
+            if field(d, "action") == "category-add" {
+                let name = field(d, "name").trim();
+                let color = field(d, "color");
+                if name.is_empty()
+                    || name.chars().count() > 80
+                    || name.chars().any(char::is_control)
+                    || !matches!(
+                        color,
+                        "Blue" | "Green" | "Rose" | "Purple" | "Orange" | "Teal"
+                    )
+                {
+                    return Ok(error(400, "Choose a category name and colour."));
+                }
+                if db.execute("INSERT OR IGNORE INTO calendar_categories SELECT ?,?,? WHERE (SELECT count(*) FROM calendar_categories WHERE account=?)<200",params![user.owner,name,color,user.owner])?==0{
+                    return Ok(error(409,"Category already exists or the 200 category limit was reached."));
+                }
+            }
+            let rows = db
+                .prepare(
+                    "SELECT name,color FROM calendar_categories WHERE account=? ORDER BY name",
+                )?
+                .query_map([&user.owner], |r| {
+                    Ok(json!({"name":r.get::<_,String>(0)?,"color":r.get::<_,String>(1)?}))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            return Ok(Json(rows).into_response());
+        }
         "save" => {
             let rows = d["items"].as_array().context("items")?;
             ensure!((1..=2000).contains(&rows.len()));

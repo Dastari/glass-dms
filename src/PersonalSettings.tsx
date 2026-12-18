@@ -295,14 +295,10 @@ export default function PersonalSettings({
       icon: calendar ? <CalendarDays /> : <Contact />,
       content: (
         <div className="linked-mail">
-          <FactList
-            variant="rows"
-            facts={[{ label: "Active mailbox", value: session.email }]}
-          />
           <DavSettings
             key={kind}
             only={kind}
-            email={session.email}
+            email={session.primaryEmail}
             protocol={session.protocol}
           />
         </div>
@@ -482,7 +478,11 @@ export default function PersonalSettings({
           label: "Calendars and contacts",
           icon: <CalendarDays />,
           content: (
-            <DavSettings email={session.email} protocol={session.protocol} />
+            <DavSettings
+              external={session.remote}
+              email={session.remote ? session.email : session.primaryEmail}
+              protocol={session.protocol}
+            />
           ),
         },
         ...(session.native && !session.remote ? [transfer] : []),

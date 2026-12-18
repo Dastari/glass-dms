@@ -286,17 +286,17 @@ body,
   min-height: 0;
   overflow: hidden;
 }
-.workspace .fa-split {
+:is(.workspace, .organizer-panel) .fa-split {
   --_handle: 1px;
   --gap-panels: 1px;
 }
-.workspace .fa-split-handle {
+:is(.workspace, .organizer-panel) .fa-split-handle {
   margin-inline: -5px;
   z-index: 2;
   min-width: 11px;
   --line: var(--mail-line);
 }
-.workspace .fa-split-handle:before {
+:is(.workspace, .organizer-panel) .fa-split-handle:before {
   width: 1px;
   left: 5px;
 }

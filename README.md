@@ -87,13 +87,15 @@ Switch between Day, Week, Month and Agenda. Choose an empty slot to create an ev
 
 Open the occurrence you want in the calendar. After editing, choose **Only this event** to leave the rest unchanged or **This and future events** to start a new schedule on that occurrence. Delete offers the same choices. To change the whole series, start with its first occurrence. An individually changed event becomes a separate entry and stays independent of later changes to the series. Search covers all dates.
 
-For your own devices, enable **CalDAV** or **CardDAV** in **User settings → App passwords**. For a provider account, open **Mailbox settings → Calendars and contacts**, find collections and connect the ones you want. Use the collection picker in Calendar or Contacts to choose where changes are saved.
+Connect a device to the hosted calendar and address book using your sign-in address and password, or issue a scoped password in **User settings → App passwords**. For an external mailbox, open **Mailbox settings → Calendars and contacts** and use **Find server** to look up the provider’s DAV service.
+
+Check calendars by mailbox in the drawer to see them together. Select **+** beside your own address to create a coloured category. On phones, open **… → Calendars**. Choose the destination when creating an event. Contacts has an address book selector. See [device setup and discovery](docs/mail-clients.md#calendar-and-contacts).
 
 In Contacts, use **Add email**, **Add phone** or **Add address** for each additional value. Choose a label such as Home, Work or Mobile. The first email and number supply the quick actions. Select any other email or phone number on the card to use it directly. Saved Glass Mail contact emails appear in recipient suggestions.
 
 Enter a **Group** on a contact to create a list. Select a list to filter the directory. Open a card to email, call, message, share or edit the contact. Calling and messaging require compatible apps on your device.
 
-Open the **…** menu and use **Import ICS** or **Import vCard** for files up to 4 MB and 2,000 entries. Matching identifiers update existing entries. Export writes the supported fields. Keep original files if they contain additional contact details, custom time zones, alarms or attendees. Imports support the repeat options above and excluded dates. Calendars using other patterns or embedded occurrence overrides may be skipped. For device sync or a remote provider, see [CalDAV and CardDAV setup](docs/mail-clients.md#calendar-and-contacts).
+Choose **Import ICS** in the desktop Calendar header or use **…** for phone and vCard imports for files up to 4 MB and 2,000 entries. Matching identifiers update existing entries. Export writes the supported fields. Keep original files if they contain additional contact details, custom time zones, alarms or attendees. Imports support the repeat options above and excluded dates. Calendars using other patterns or embedded occurrence overrides may be skipped. For device sync or a remote provider, see [CalDAV and CardDAV setup](docs/mail-clients.md#calendar-and-contacts).
 
 ### Switching mailboxes
 

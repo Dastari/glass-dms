@@ -16,6 +16,7 @@ import {
 const event = {
   id: "one",
   name: "Monthly break",
+  group: "Bills & travel",
   start: "2026-01-31T00:00",
   end: "2026-02-01T00:00",
   allDay: true,

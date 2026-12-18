@@ -132,6 +132,7 @@ export function ContactEditor({
 }
 
 export function Contacts({
+  loading,
   phone,
   options,
   create,
@@ -150,6 +151,7 @@ export function Contacts({
   write,
   share,
 }: {
+  loading: "pending" | "loading" | "ready";
   phone: boolean;
   options: ReactNode;
   create: ReactNode;
@@ -178,9 +180,11 @@ export function Contacts({
         a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
     );
   const active =
-    selected && selected === card?.id
-      ? card
-      : (visible.find((i) => i.id === selected) ?? visible[0] ?? card);
+    loading !== "ready" && !selected
+      ? undefined
+      : selected && selected === card?.id
+        ? card
+        : (visible.find((i) => i.id === selected) ?? visible[0] ?? card);
   const picture = photo ? "data:image/png;base64," + photo : undefined;
   const letter = (i: Item) =>
     Array.from(i.name.trim())[0]?.toLocaleUpperCase() || "#";
@@ -198,8 +202,12 @@ export function Contacts({
           <div>
             <h1>{group || "All Contacts"}</h1>
             <span aria-live="polite">
-              {visible.length.toLocaleString()}{" "}
-              {visible.length === 1 ? "Contact" : "Contacts"}
+              {loading === "ready"
+                ? visible.length.toLocaleString() +
+                  (visible.length === 1 ? " Contact" : " Contacts")
+                : loading === "loading"
+                  ? "Loading contacts…"
+                  : "\u00a0"}
             </span>
           </div>
           <div className="list-actions">
@@ -233,7 +241,7 @@ export function Contacts({
               </span>
             </button>
           )}
-          {!card && !visible.length && (
+          {loading === "ready" && !card && !visible.length && (
             <p>{entries.length ? "No matches" : "No contacts yet"}</p>
           )}
           {visible.map((i, n) => (
@@ -269,19 +277,15 @@ export function Contacts({
             </Button>
             {active && (
               <>
-                <Button
-                  variant="ghost"
-                  aria-label={"Share " + active.name}
-                  icon={<Share2 />}
+                <IconButton
+                  name={"Share " + active.name}
                   onClick={() => share(active)}
-                />
-                <Button
-                  variant="ghost"
-                  icon={<Pencil />}
-                  onClick={() => edit(active)}
                 >
-                  Edit
-                </Button>
+                  <Share2 />
+                </IconButton>
+                <IconButton name="Edit" onClick={() => edit(active)}>
+                  <Pencil />
+                </IconButton>
               </>
             )}
             {create}
