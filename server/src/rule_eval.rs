@@ -23,7 +23,7 @@ impl Rule {
             .flat_map(|b| &b.actions)
             .filter(|a| !a.mailbox.is_empty())
     }
-    pub fn uses_jev(&self) -> bool {
+    pub fn uses_ai(&self) -> bool {
         !self.question.is_empty() || self.conditions.iter().any(|c| c.op == "ai")
     }
 }
@@ -222,14 +222,47 @@ impl Condition {
 }
 
 pub(crate) fn evaluate(rules: &[Rule], raw: &[u8]) -> Result<Vec<Action>> {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    plan(rules, raw, |request| decisions::ask_jev(request, deadline))
+    evaluate_with(rules, raw, |_, _, _| bail!("AI authorization required"))
 }
 
+pub(crate) fn authorized(rules: &[Rule], raw: &[u8], access: &ai::Access) -> Result<Vec<Action>> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    access.screen(raw)?;
+    evaluate_with(rules, raw, |evidence, question, answers| {
+        let sample = access.sample(evidence)?;
+        if sample
+            .as_object()
+            .is_some_and(|o| o.values().all(|v| v.as_str() == Some("")))
+        {
+            bail!(ai::Block("AI body sharing disabled."));
+        }
+        let (payload, binary) =
+            decisions::rule_payload(&access.policy.model(), sample, question, answers);
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .context("Rule timeout")?;
+        access.send(payload, remaining, |v| {
+            decisions::parse_rule(&v, binary, answers)
+        })
+    })
+}
+
+#[cfg(test)]
 fn plan(
     rules: &[Rule],
     raw: &[u8],
     mut send: impl FnMut(Value) -> Result<Value>,
+) -> Result<Vec<Action>> {
+    evaluate_with(rules, raw, |evidence, question, answers| {
+        let (payload, binary) = decisions::rule_payload("jev-latest", evidence, question, answers);
+        decisions::parse_rule(&send(payload)?, binary, answers)
+    })
+}
+
+fn evaluate_with(
+    rules: &[Rule],
+    raw: &[u8],
+    mut ask: impl FnMut(Value, &str, &[(&str, u8)]) -> Result<Option<usize>>,
 ) -> Result<Vec<Action>> {
     validate(rules)?;
     let mut actions = Vec::new();
@@ -311,14 +344,13 @@ fn plan(
                     _ => values[key].join(", ").chars().take(limit).collect(),
                 };
                 !value.trim().is_empty()
-                    && decisions::rule_answer(
+                    && ask(
                         json!({(key):value}),
                         &c.value,
                         &[
                             ("Yes", c.threshold.context("Missing confidence")?),
                             ("No", 0),
                         ],
-                        &mut send,
                     )? == Some(0)
             } else {
                 c.matches(&values, raw.len() as u64)
@@ -342,9 +374,7 @@ fn plan(
                 .iter()
                 .map(|b| (b.answer.as_str(), b.threshold))
                 .collect::<Vec<_>>();
-            let Some(index) =
-                decisions::rule_answer(evidence, &rule.question, &answers, &mut send)?
-            else {
+            let Some(index) = ask(evidence, &rule.question, &answers)? else {
                 continue;
             };
             &rule.branches[index]
@@ -389,7 +419,7 @@ mod tests {
             {"field":"subject","op":"contains","value":"sale"}
         ],"branches":[{"answer":"","threshold":0,"actions":[{"kind":"flag","folder":""}]}]});
         let rules = parse(json!([rule]));
-        assert!(rules[0].uses_jev());
+        assert!(rules[0].uses_ai());
         for p in [0.2, 0.8, 0.81] {
             let actions = plan(&rules, MAIL, |payload| {
                 assert_eq!(

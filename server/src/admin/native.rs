@@ -104,6 +104,7 @@ fn lifecycle(app: &App, db: &Connection, actor: &str, op: &str, id: &str, d: &Va
             ensure!(field(d, "confirm") == id, "confirm address");
             ensure!(children.is_empty(), "owned mailboxes");
             for sql in [
+                "DELETE FROM ai_consent WHERE owner=?1 OR mailbox=?1 OR mailbox='pop:'||?1",
                 "DELETE FROM mailbox_behaviour WHERE owner=?1 OR mailbox=?1 OR mailbox='pop:'||?1",
                 "DELETE FROM arrival_rules WHERE owner=?1 OR mailbox=?1 OR mailbox='pop:'||?1",
                 "DELETE FROM blocked_senders WHERE owner=?1 OR mailbox=?1 OR mailbox='pop:'||?1",
@@ -298,6 +299,8 @@ pub fn apply(app: &App, u: &User, d: &Value, files: Vec<Upload>) -> Result<Value
                 _ => anyhow::anyhow!("cloudflare"),
             });
         }
+        "ai-report" => return ai::report(&db),
+        "ai-save" => return ai::save(&db, &d["policy"]),
         "activity" => return crate::activity::dashboard(&db, d),
         _ => {}
     }

@@ -1,5 +1,6 @@
 mod activity;
 mod admin;
+mod ai;
 mod auth;
 mod behaviour;
 mod brand;
@@ -410,10 +411,16 @@ async fn route(app: Arc<App>, ip: IpAddr, op: String, args: Map, req: Request) -
     }
     if matches!(
         op.as_str(),
-        "react" | "reaction-preview" | "process-plan" | "process"
+        "react" | "reaction-preview" | "process-plan" | "process" | "check"
     ) && h("x-glass-identity") != Some(&user.identity)
     {
         return Ok(error(403, "Missing mailbox identity."));
+    }
+    if op == "ai-mailbox" {
+        if method != Method::POST || h("x-glass-identity") != Some(&user.identity) {
+            return Ok(error(403, "Missing mailbox identity."));
+        }
+        return tokio::task::spawn_blocking(move || ai::mailbox(&session, &body)).await?;
     }
     if op == "behaviour" && engine::enabled() {
         if method != Method::POST || h("x-glass-identity") != Some(&user.identity) {
@@ -662,6 +669,7 @@ async fn main() -> Result<()> {
         return storage::check(false);
     }
     auth::initialize(&db()?)?;
+    ai::initialize()?;
     outbox::start()?;
     if engine::enabled() {
         engine::start()?;

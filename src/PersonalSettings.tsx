@@ -463,6 +463,9 @@ export default function PersonalSettings({
                   ]),
             ]
           : []),
+        ...(!session.native && !session.remote
+          ? behaviourSections(session)
+          : []),
         ...(session.remote
           ? []
           : [

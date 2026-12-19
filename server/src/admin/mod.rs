@@ -88,7 +88,10 @@ fn password(d: &Value) -> Result<&str> {
 }
 fn apply(app: &App, u: &User, d: &Value, files: Vec<Upload>) -> Result<Value> {
     let op = field(d, "action");
-    let _guard = if matches!(op, "summary" | "queue" | "smtp-view" | "import") {
+    let _guard = if matches!(
+        op,
+        "ai-report" | "summary" | "queue" | "smtp-view" | "import"
+    ) {
         None
     } else {
         Some(CHANGE.lock().map_err(|_| anyhow::anyhow!("busy"))?)
@@ -102,7 +105,7 @@ pub fn handle(app: &App, u: &User, d: Value, files: Vec<Upload>) -> Response {
         Ok(v) => {
             if !matches!(
                 action,
-                "summary" | "queue" | "activity" | "dns-detect" | "smtp-view"
+                "ai-report" | "summary" | "queue" | "activity" | "dns-detect" | "smtp-view"
             ) {
                 engine::record(&u.email, "Administration", action);
                 eprintln!("Admin {} completed {}", u.email, action);
@@ -182,6 +185,7 @@ pub fn handle(app: &App, u: &User, d: Value, files: Vec<Upload>) -> Response {
                 "invalid address" | "inactive domain" => {
                     (400, "Use a valid address on an enabled domain.")
                 }
+                "invalid AI policy" => (400, "Check the provider, limits and pricing settings."),
                 "invalid quota" => (400, "Enter a positive storage limit or clear the field."),
                 "relay unverified" => (
                     409,

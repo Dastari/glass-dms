@@ -217,13 +217,22 @@ await page.route("**/*", async (route) => {
 });
 const button = (name) => page.getByRole("button", { name, exact: true });
 const menu = page.getByRole("menuitem", { name: "Process", exact: true });
-const process = async (trigger, count = 1) => {
+const process = async (trigger, count = 1, bulk = count > 1) => {
   const expected = calls.length + count;
   const response = page.waitForResponse(
     (r) => r.url().endsWith("/api/process") && calls.length === expected,
   );
   await trigger.click();
+  if (bulk) {
+    await page
+      .getByRole("alertdialog")
+      .getByText(new RegExp("Process " + count + " message"))
+      .waitFor();
+    assert.equal(calls.length, expected - count);
+    await button("Process messages").click();
+  }
   await response;
+  assert.equal(calls.at(-1).bulk, bulk);
   assert.equal(await page.getByRole("dialog").count(), 0);
   assert.ok(calls.every((call) => call.provider === "Jev"));
 };
@@ -313,12 +322,19 @@ try {
   );
   assert.ok(ruleCalls.every((c) => c.revision === "23"));
   await row.first().click({ button: "right" });
+  await menu.click();
+  await button("Cancel").click();
+  await page.getByRole("alertdialog").waitFor({ state: "detached" });
+  assert.equal(calls.length, 0);
+  await row.first().click({ button: "right" });
   await process(menu, 2);
   assert.deepEqual(
     calls.map((r) => r.id),
     ["1", "2"],
   );
+  await page.getByRole("alertdialog").waitFor({ state: "detached" });
   await page.keyboard.press("Escape");
+  await button("Cancel selection").waitFor({ state: "hidden" });
   await row.first().locator(".decision-tags").getByText("Urgent").waitFor();
   await row.nth(1).locator(".decision-tags").getByText("Promotional").waitFor();
   assert.ok(
@@ -391,7 +407,7 @@ try {
   await process(button("Process"));
   assert.equal(calls.at(-1).folder, "Archive");
   await page.locator(".current-mailbox").click({ button: "right" });
-  await process(menu);
+  await process(menu, 1, true);
   assert.equal(plans.length, 1);
   assert.equal(plans[0].provider, "Jev");
   assert.equal(plans[0].folder, undefined);
@@ -399,6 +415,7 @@ try {
   const beforeStop = calls.length;
   await page.locator(".current-mailbox").click({ button: "right" });
   await menu.click();
+  await button("Process messages").click();
   await button("Stop").click();
   paused.resolve();
   await page.getByText("Stopped after 1 of 2 messages").first().waitFor();

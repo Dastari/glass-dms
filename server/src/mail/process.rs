@@ -95,7 +95,17 @@ fn process(u: &User, db: &Connection, d: &Value, provider: &str) -> Result<Value
             |r| r.get(0),
         )?
     };
-    let decision = decisions::check(db, u, &raw, provider)?;
+    let decision = decisions::check(
+        db,
+        u,
+        &raw,
+        provider,
+        if d["bulk"] == true {
+            ai::Kind::Bulk
+        } else {
+            ai::Kind::Manual
+        },
+    )?;
     db.execute(
         "INSERT OR REPLACE INTO message_checks VALUES(?,?,?,?,?,?)",
         params![u.owner, f, g, id, provider, decision.to_string()],
@@ -137,10 +147,19 @@ pub(super) fn apply_spam(
     Ok(decision)
 }
 
+fn blocked(result: &Result<Value>) -> Option<Response> {
+    let block = result.as_ref().err()?.downcast_ref::<ai::Block>()?;
+    Some(if block.0 == ai::SENSITIVE {
+        Json(json!({"skipped":true})).into_response()
+    } else {
+        error(409, block.0)
+    })
+}
+
 pub(crate) fn handle(session: &links::Session, d: &Value, planning: bool) -> Result<Response> {
-    let provider = "Jev";
+    let provider = field(d, "provider");
     let manual = field(d, "mode") == "rules";
-    if !manual && !decisions::providers().contains(&provider) {
+    if !manual && !decisions::providers().iter().any(|name| name == provider) {
         return Ok(error(
             400,
             "GlassAI is not configured. Contact your administrator.",
@@ -156,12 +175,32 @@ pub(crate) fn handle(session: &links::Session, d: &Value, planning: bool) -> Res
     {
         return Ok(error(403, "Reconnect this mailbox."));
     }
+    if !manual {
+        let kind = if planning || d["bulk"] == true {
+            ai::Kind::Bulk
+        } else {
+            ai::Kind::Manual
+        };
+        if let Err(e) = ai::for_user(&u, kind, |_| Ok(())) {
+            return Ok(ai::refusal(&e).unwrap_or_else(|| error(503, "AI unavailable.")));
+        }
+    }
     let mut db = storage::account(&u.owner)?;
     if manual {
         let rules = behaviour::rules(&u)?;
         let count = rules.custom.iter().filter(|r| r.enabled).count();
         if count == 0 {
             return Ok(error(400, "No enabled rules for this mailbox."));
+        }
+        if rules.custom.iter().any(|r| r.enabled && r.uses_ai()) {
+            let kind = if d["bulk"] == true || (planning && d["selection"] != true) {
+                ai::Kind::BulkRules
+            } else {
+                ai::Kind::ManualRules
+            };
+            if let Err(e) = ai::for_user(&u, kind, |_| Ok(())) {
+                return Ok(ai::refusal(&e).unwrap_or_else(|| error(503, "AI unavailable.")));
+            }
         }
         if planning {
             let mut snapshot = if d["selection"] == true {
@@ -174,13 +213,16 @@ pub(crate) fn handle(session: &links::Session, d: &Value, planning: bool) -> Res
             };
             snapshot["revision"] = json!(rules.revision.to_string());
             snapshot["count"] = json!(count);
-            snapshot["ai"] = json!(rules.custom.iter().any(|r| r.enabled && r.uses_jev()));
+            snapshot["ai"] = json!(rules.custom.iter().any(|r| r.enabled && r.uses_ai()));
             return Ok(Json(snapshot).into_response());
         }
         if field(d, "revision") != rules.revision.to_string() {
             return Ok(error(409, "Rules changed. Run again to use the new rules."));
         }
         let result = incoming::manual(&u, &mut db, d);
+        if let Some(response) = blocked(&result) {
+            return Ok(response);
+        }
         engine::record(
             &u.email,
             if result.is_ok() {
@@ -204,6 +246,9 @@ pub(crate) fn handle(session: &links::Session, d: &Value, planning: bool) -> Res
         process(&u, &db, d, provider)
     };
     if !planning {
+        if let Some(response) = blocked(&result) {
+            return Ok(response);
+        }
         engine::record(
             &u.email,
             if result.is_ok() {

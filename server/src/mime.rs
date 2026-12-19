@@ -3,7 +3,7 @@ use lettre::message::header::ContentType;
 use lettre::message::{Attachment, Mailboxes, Message, MultiPart, SinglePart};
 use mail_parser::{Address, MessageParser, MimeHeaders};
 
-fn addresses(list: Option<&Address<'_>>) -> String {
+pub(crate) fn addresses(list: Option<&Address<'_>>) -> String {
     list.into_iter()
         .flat_map(|a| a.iter())
         .map(|a| {

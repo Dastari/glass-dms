@@ -808,6 +808,19 @@ async function allowDelete(rule: Rule, session: Session) {
   });
 }
 
+function AIRequirements({ session }: { session: Session }) {
+  return session.providers.some((p) => p === "Jev" || p === "Ollama") ? (
+    <Notice>
+      Automatic AI rules need administrator approval and consent under Mailbox
+      settings → AI processing.
+    </Notice>
+  ) : (
+    <Notice tone="warning">
+      Ask an administrator to enable GlassAI before activating this rule.
+    </Notice>
+  );
+}
+
 function RuleEditor({
   session,
   initial,
@@ -1003,13 +1016,9 @@ function RuleEditor({
                   {(!ai || step === "conditions") && (
                     <>
                       <Conditions rule={rule} set={patch} />
-                      {rule.conditions.some((c) => c.op === "ai") &&
-                        !session.providers.includes("Jev") && (
-                          <Notice>
-                            Ask an administrator to enable GlassAI before
-                            activating this rule.
-                          </Notice>
-                        )}
+                      {rule.conditions.some((c) => c.op === "ai") && (
+                        <AIRequirements session={session} />
+                      )}
                       {ai ? (
                         <Button
                           type="button"
@@ -1053,12 +1062,7 @@ function RuleEditor({
                           onChange={(e) => patch({ question: e.target.value })}
                         />
                       </Field>
-                      {!session.providers.includes("Jev") && (
-                        <Notice tone="warning">
-                          GlassAI is unavailable. Ask an administrator to enable
-                          it.
-                        </Notice>
-                      )}
+                      <AIRequirements session={session} />
                       <div className="rule-line">
                         <strong>Answers</strong>
                         {rule.branches.length < 12 && (

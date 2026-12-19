@@ -116,17 +116,43 @@ pub(crate) fn automatic(
     account: &str,
     raw: &[u8],
 ) -> Result<Vec<rule_eval::Action>> {
-    if rules.iter().any(|r| r.enabled && r.uses_jev())
-        && trusted_sender(db, owner, mailbox, cache, account, raw)?
-    {
-        let local = rules
-            .iter()
-            .filter(|r| !r.uses_jev())
-            .cloned()
-            .collect::<Vec<_>>();
-        return rule_eval::evaluate(&local, raw);
+    if !trusted_sender(db, owner, mailbox, cache, account, raw)? {
+        // An unavailable provider must never hold up delivery or suppress unrelated rules.
+        if let Ok(actions) = ai::Access::authorize(db, owner, mailbox, ai::Kind::AutomaticRules)
+            .and_then(|a| rule_eval::authorized(rules, raw, &a))
+        {
+            return Ok(actions);
+        }
     }
-    rule_eval::evaluate(rules, raw)
+    local_only(rules, raw)
+}
+
+fn local_only(rules: &[rule_eval::Rule], raw: &[u8]) -> Result<Vec<rule_eval::Action>> {
+    let local = rules
+        .iter()
+        .filter(|r| !r.uses_ai())
+        .cloned()
+        .collect::<Vec<_>>();
+    rule_eval::evaluate(&local, raw)
+}
+pub fn manual(
+    u: &User,
+    rules: &Rules,
+    cache: &Connection,
+    raw: &[u8],
+    kind: ai::Kind,
+) -> Result<Vec<rule_eval::Action>> {
+    if !rules.custom.iter().any(|r| r.enabled && r.uses_ai()) {
+        return rule_eval::evaluate(&rules.custom, raw);
+    }
+    let db = engine::store()?;
+    let (owner, mailbox) = scope(&db, u)?;
+    if trusted_sender(&db, &owner, &mailbox, cache, &u.owner, raw)? {
+        return local_only(&rules.custom, raw);
+    }
+    ai::for_user(u, kind, |access| {
+        rule_eval::authorized(&rules.custom, raw, access)
+    })
 }
 
 pub(crate) fn incoming(
@@ -135,7 +161,7 @@ pub(crate) fn incoming(
     cache: &Connection,
     raw: &[u8],
 ) -> Result<Vec<rule_eval::Action>> {
-    if !rules.custom.iter().any(|r| r.enabled && r.uses_jev()) {
+    if !rules.custom.iter().any(|r| r.enabled && r.uses_ai()) {
         return rule_eval::evaluate(&rules.custom, raw);
     }
     let db = engine::store()?;
@@ -274,8 +300,10 @@ pub(crate) fn handle(session: &links::Session, input: &Value) -> Result<Response
                 return Ok(error(409, "Rules changed. Reload the mailbox settings."));
             }
             let active = custom.iter().any(|r| r.enabled);
-            if custom.iter().any(|r| r.enabled && r.uses_jev())
-                && !decisions::providers().contains(&"Jev")
+            if custom.iter().any(|r| r.enabled && r.uses_ai())
+                && !decisions::providers()
+                    .iter()
+                    .any(|name| matches!(name.as_str(), "Jev" | "Ollama"))
             {
                 return Ok(error(
                     400,
@@ -485,6 +513,12 @@ mod trust_tests {
             {"name":"Local","enabled":true,"match":"all","conditions":[],"question":"","branches":[
                 {"answer":"","threshold":0,"actions":[{"kind":"flag","folder":""}]}]}
         ]))?;
+        db.execute_batch(include_str!("ai/schema.sql"))?;
+        // Untrusted mail still gets local processing with AI off.
+        let ordinary = automatic(&rules, &db, "third", "two", &cache, "third", raw)?;
+        assert_eq!(ordinary.len(), 1);
+        assert_eq!(ordinary[0].kind, "flag");
+        assert_eq!(ai::report(&db)?["usage"], json!([]));
         let actions = automatic(&rules, &db, "another", "two", &cache, "another", raw)?;
         assert_eq!(actions.len(), 1);
         assert_eq!(actions[0].kind, "flag");

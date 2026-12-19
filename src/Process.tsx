@@ -117,9 +117,16 @@ export function useProcess(
       toast.info("Another message job is running");
       return;
     }
+    if (!scope.rules && !session.providers.length) {
+      toast.info("AI processing is off or the provider needs configuration.");
+      return;
+    }
     const job: Job = { stopped: false };
     active.current = job;
-    const provider = "Jev";
+    const provider = session.providers.includes("Jev")
+      ? "Jev"
+      : session.providers[0];
+    const bulk = !scope.ids || scope.ids.length > 1;
     const From = scope.box?.email ?? session.email;
     const fromProtocol = scope.box?.protocol ?? session.protocol;
     const progress = (title: string) => {
@@ -134,6 +141,7 @@ export function useProcess(
         },
       });
     };
+    let skipped = 0;
     let done = 0,
       moved = 0,
       failedMoves = 0;
@@ -147,6 +155,7 @@ export function useProcess(
             ai: boolean;
           }>("process-plan", {
             mode: "rules",
+            bulk,
             From,
             fromProtocol,
             folder: scope.folder,
@@ -174,6 +183,30 @@ export function useProcess(
         ).groups;
       }
       const total = groups.reduce((sum, group) => sum + group.ids.length, 0);
+      if (!plan && bulk && total) {
+        if (job.toastId) {
+          toast.dismiss(job.toastId);
+          job.toastId = undefined;
+        }
+        if (
+          job.stopped ||
+          !(await confirm({
+            title:
+              "Process " +
+              total.toLocaleString() +
+              (total === 1 ? " message?" : " messages?"),
+            description:
+              From +
+              " · " +
+              (scope.ids ? "Selection" : scope.folder || "Entire mailbox") +
+              ". " +
+              provider +
+              " may receive sender details, subjects and permitted body text. Processing may incur charges. Messages marked as spam may move to Junk.",
+            confirmLabel: "Process messages",
+          }))
+        )
+          return;
+      }
       if (plan) {
         if (!total) {
           toast.info("This folder is empty");
@@ -208,17 +241,22 @@ export function useProcess(
                 " of " +
                 total.toLocaleString(),
             );
-            const result = await api<{ matched: boolean }>("process", {
-              mode: "rules",
-              From,
-              fromProtocol,
-              folder,
-              generation,
-              id,
-              revision: plan.revision,
-            });
+            const result = await api<{ matched: boolean; skipped?: boolean }>(
+              "process",
+              {
+                mode: "rules",
+                bulk,
+                From,
+                fromProtocol,
+                folder,
+                generation,
+                id,
+                revision: plan.revision,
+              },
+            );
             if (active.current !== job) return;
             done++;
+            if (result.skipped) skipped++;
             if (result.matched) {
               matched++;
               if (From === session.email && fromProtocol === session.protocol)
@@ -232,7 +270,8 @@ export function useProcess(
               done +
               " checked, " +
               matched +
-              " matched",
+              " matched" +
+              (skipped ? " · " + skipped + " skipped for privacy" : ""),
           );
         return;
       }
@@ -242,11 +281,13 @@ export function useProcess(
           if (total > 1)
             progress(`GlassAI is processing message ${done + 1} of ${total}`);
           const {
+            skipped: excluded,
             moved: transfer,
             moveFailed,
             ...decision
           } = await api<
             Decision & {
+              skipped?: boolean;
               moved?: { dest: string; receipt: Receipt };
               moveFailed?: boolean;
             }
@@ -254,12 +295,17 @@ export function useProcess(
             From,
             fromProtocol,
             provider,
+            bulk,
             folder,
             generation,
             id,
           });
           if (active.current !== job) return;
           done++;
+          if (excluded) {
+            skipped++;
+            continue;
+          }
           if (moveFailed) failedMoves++;
           if (transfer) moved++;
           if (From === session.email && fromProtocol === session.protocol) {
@@ -292,6 +338,10 @@ export function useProcess(
       if (active.current !== job) return;
       if (job.stopped && done < total)
         toast.info(`Stopped after ${done} of ${total} messages`);
+      else if (skipped)
+        toast.info(
+          done - skipped + " processed · " + skipped + " skipped for privacy",
+        );
       else if (!total) toast.info("No new messages to process");
       else
         toast.success(

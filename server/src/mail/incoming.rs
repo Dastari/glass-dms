@@ -291,7 +291,17 @@ pub(super) fn manual(u: &User, db: &mut Connection, d: &Value) -> Result<Value> 
     let (f, g, id) = (field(d, "folder"), field(d, "generation"), field(d, "id"));
     ensure!(!f.is_empty() && !f.chars().any(char::is_control) && !id.is_empty());
     let evaluate = |raw: &[u8]| -> Result<Vec<rule_eval::Action>> {
-        let actions = behaviour::incoming(u, &rules, db, raw)?;
+        let actions = behaviour::manual(
+            u,
+            &rules,
+            db,
+            raw,
+            if d["bulk"] == true {
+                ai::Kind::BulkRules
+            } else {
+                ai::Kind::ManualRules
+            },
+        )?;
         ensure!(behaviour::rules(u)?.revision == rules.revision);
         Ok(actions)
     };

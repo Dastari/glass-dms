@@ -12,6 +12,21 @@ const page = await browser.newPage({ viewport: { width: 1440, height: 950 } });
 page.setDefaultTimeout(5000);
 const errors = [];
 let servicesPublished = false;
+let consent = false;
+let policy = {
+  provider: "Jev",
+  bodyLimit: 4000,
+  excludeSensitive: true,
+  redactCodes: true,
+  redactLinks: true,
+  redactFinance: true,
+  usOnly: false,
+  automatic: false,
+  bulk: false,
+  monthlyLimit: 100,
+  jevRate: 0.042,
+  zdr: false,
+};
 page.on("pageerror", (e) => errors.push(e.message));
 const base = "https://mail.example.test/";
 const address = "account@example.test";
@@ -169,6 +184,23 @@ await page.route("**/*", async (route) => {
   }
   if (url.origin !== new URL(base).origin) return route.abort();
   switch (url.pathname) {
+    case "/api/ai-mailbox": {
+      const op = req.postDataJSON();
+      assert.equal(op.mailboxProtocol, "pop");
+      assert.equal(op.mailboxEmail, address);
+      if ("enabled" in op) {
+        assert.equal(op.scope, "fixture");
+        consent = op.enabled;
+      }
+      return json({
+        ...policy,
+        ready: true,
+        model: "jev-latest",
+        region: "Automatic",
+        enabled: consent,
+        scope: "fixture",
+      });
+    }
     case "/api/smart":
       return json({ vip: 0, flagged: 0 });
     case "/api/vip":
@@ -289,6 +321,38 @@ await page.route("**/*", async (route) => {
       });
     case "/api/admin": {
       const op = req.postDataJSON();
+      if (op.action === "ai-report")
+        return json({
+          policy,
+          ready: true,
+          model: "jev-latest",
+          today: "2026-12-19",
+          consent: 1,
+          usage: [
+            {
+              day: "2026-12-19",
+              provider: "Jev",
+              region: "Automatic",
+              kind: "Manual",
+              requests: 8,
+              completed: 7,
+              failed: 1,
+              cached: 3,
+              excluded: 1,
+              limited: 0,
+              input: 1000000,
+              output: 12,
+              unknown: 1,
+              usd: 0.042,
+              failure: "Provider error",
+              failedAt: 1797681600,
+            },
+          ],
+        });
+      if (op.action === "ai-save") {
+        policy = op.policy;
+        return json({ ok: true });
+      }
       if (op.action === "summary") return json(summary);
       if (op.action === "dns-detect")
         return json({
@@ -570,6 +634,17 @@ try {
     moveSpam: false,
     deleteBlocked: false,
   });
+  await tab("AI processing").click();
+  const allow = setting("Allow AI processing");
+  await allow.click();
+  await dialog.getByText(/Allow Jev to analyse/).waitFor();
+  assert.equal(consent, false);
+  await button("Allow processing").click();
+  await page.getByText("AI processing enabled", { exact: true }).waitFor();
+  assert.equal(consent, true);
+  await allow.click();
+  await page.getByText("AI processing disabled", { exact: true }).waitFor();
+  assert.equal(consent, false);
   await tab("Rules").click();
   const field = (name) => page.getByLabel(name, { exact: true });
   const check = (name) => page.getByRole("checkbox", { name, exact: true });
@@ -951,6 +1026,20 @@ try {
   await searchBoxes.clear();
   assert.equal(summary.setupComplete, true);
   assert.deepEqual(operations.pop(), { action: "setup-complete" });
+  await tab("Message analysis").click();
+  await page.getByText("92 of 100 requests left").waitFor();
+  await page
+    .locator(".ai-metrics")
+    .getByText("$0.042", { exact: true })
+    .waitFor();
+  await button("Processing").click();
+  await page.getByRole("combobox", { name: "Processing region" }).click();
+  await page.getByRole("option", { name: /US only/ }).click();
+  await page.getByText("$0.0462 USD").waitFor();
+  await button("Save processing settings").click();
+  await button("Save and reset").click();
+  await page.getByText("AI settings saved", { exact: true }).waitFor();
+  assert.equal(policy.usOnly, true);
   await tab("Activity").click();
   const activity = page.locator(".mail-activity");
   await activity.getByText("Message stored", { exact: true }).first().waitFor();

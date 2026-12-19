@@ -202,6 +202,14 @@ pub fn save(db: &Connection, values: &Value) -> Result<()> {
             params![name, sealed],
         )?;
     }
+    for (key, provider) in [
+        ("TYPESAFE_API_KEY", "Jev"),
+        ("OPENAI_API_KEY", "OpenAI Decisions"),
+    ] {
+        if patch.contains_key(key) {
+            ai::credentials_changed(&tx, provider)?;
+        }
+    }
     if let Some(provider) = read(&tx, "ACME_PROVIDER")?
         && provider != "off"
     {

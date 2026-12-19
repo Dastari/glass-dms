@@ -884,11 +884,23 @@ pub fn handle(
                 return mime::download(raw, args.get("part").map(|s| s.parse()).transpose()?);
             }
             if op == "check" {
-                let Ok(decision) = decisions::check(&db, u, &raw, field(&d, "provider")) else {
-                    return Ok(error(
-                        502,
-                        "Analysis unavailable. Check the provider configuration or try again later.",
-                    ));
+                let decision = match decisions::check(
+                    &db,
+                    u,
+                    &raw,
+                    field(&d, "provider"),
+                    ai::Kind::Manual,
+                ) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        if let Some(response) = ai::refusal(&e) {
+                            return Ok(response);
+                        }
+                        return Ok(error(
+                            502,
+                            "Analysis unavailable. Check the provider configuration or try again later.",
+                        ));
+                    }
                 };
                 db.execute(
                     "INSERT OR REPLACE INTO message_checks VALUES(?,?,?,?,?,?)",

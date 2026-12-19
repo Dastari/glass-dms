@@ -1,3 +1,4 @@
+import { Analysis } from "./Analysis";
 import { UrlInput } from "glass-ux/url-field";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
@@ -1101,6 +1102,12 @@ function NativeSettings({
       setApproved(undefined);
       setRedirect(undefined);
       await refresh();
+      if (fields === providerFields)
+        await Promise.all(
+          ["session", "ai-mailbox", "ai-report"].map((k) =>
+            cache.invalidateQueries({ queryKey: [k] }),
+          ),
+        );
       if (hosts || oauth)
         await cache.invalidateQueries({ queryKey: ["session"] });
       if (hosts) {
@@ -2623,12 +2630,14 @@ export default function Admin({
           icon: <ShieldCheck />,
           layout: "wide",
           content: (
-            <NativeSettings
-              key="analysis"
-              state={state}
-              refresh={refresh}
-              fields={providerFields}
-            />
+            <Analysis identity={session.identity}>
+              <NativeSettings
+                key="analysis"
+                state={state}
+                refresh={refresh}
+                fields={providerFields}
+              />
+            </Analysis>
           ),
         },
         {

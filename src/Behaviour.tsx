@@ -1,3 +1,5 @@
+import { AIMailbox } from "./AIMailbox";
+import { Sparkles } from "lucide-react";
 import { MailRoutes } from "./MailRoutes";
 import { EmailInput } from "glass-ux/email-field";
 import { useState } from "react";
@@ -429,7 +431,13 @@ function MailboxUsage({ session }: { session: Session }) {
 }
 
 export function behaviourSections(session: Session): SettingsSection[] {
-  if (!session.native) return [];
+  const analysis = {
+    value: "ai",
+    label: "AI processing",
+    icon: <Sparkles />,
+    content: <AIMailbox session={session} />,
+  };
+  if (!session.native) return [analysis];
   return [
     {
       value: "behaviour",
@@ -437,6 +445,7 @@ export function behaviourSections(session: Session): SettingsSection[] {
       icon: <IconFilter />,
       content: <RulesPanel session={session} />,
     },
+    analysis,
     {
       value: "rules",
       label: "Rules",

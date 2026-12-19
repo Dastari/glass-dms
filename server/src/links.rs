@@ -309,6 +309,9 @@ pub async fn change(
     if action == "remove" {
         let db = storage::account(&primary.owner)?;
         let tx = db.unchecked_transaction()?;
+        if engine::enabled() {
+            ai::forget_link(&ai::store()?, &primary.email, email, protocol)?;
+        }
         oauth::clear(&tx, &primary.owner, email, protocol)?;
         tx.execute(
             "DELETE FROM linked_servers WHERE owner=? AND email=? AND protocol=?",

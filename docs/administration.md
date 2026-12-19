@@ -15,7 +15,7 @@ The native deployment runs a single Rust process serving the Glass Mail web clie
 Bookmark a section such as `/admin#domains`, `/admin#delivery` or `/admin#activity`. Right-click a table row or use its three-dot menu for actions on that item.
 
 - **Domains** opens one dialog per domain. Choose DNS & DKIM, Delivery or Sender logo. The Delivery table opens the same dialog at its delivery settings.
-- **Domain services** manages the single server certificate and shared DNS credentials. **Mailbox OAuth** manages provider registrations. **Message analysis** manages provider keys.
+- **Domain services** manages the single server certificate and shared DNS credentials. **Mailbox OAuth** manages provider registrations. **[Message analysis](ai-processing.md)** manages provider keys, regions, privacy filters and monthly request limits. Review usage and estimated Jev costs there.
 - **Server settings** manages approved import and sync hosts and shows the server’s authentication checks. **Import** accepts files and approved remote sources. Start it from a mailbox row to preselect the destination.
 - **Queue** can retry one held item or all held items. **Activity** groups repeated protocol successes before pagination. Expand a group for its time range, or use **Show individual events**. Right-click a daily total or mailbox storage row to see matching events in the 30-day log.
 

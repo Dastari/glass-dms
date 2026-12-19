@@ -237,7 +237,7 @@ fn next(db: &Connection) -> Result<bool> {
     let plan = job
         .map(|(email, config, raw, revision)| {
             let rules: Vec<rule_eval::Rule> = serde_json::from_str(&config)?;
-            let actions = if rules.iter().any(|r| r.enabled && r.uses_jev()) {
+            let actions = if rules.iter().any(|r| r.enabled && r.uses_ai()) {
                 let account = format!("[{}, {}, {}]", json!(host()), json!("imap"), json!(email));
                 let owner: String =
                     db.query_row("SELECT owner FROM rule_jobs WHERE letter=?", [id], |r| {
